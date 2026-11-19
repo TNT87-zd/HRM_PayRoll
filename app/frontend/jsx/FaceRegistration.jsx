@@ -11,7 +11,7 @@ const FaceRegistration = () => (
     <div className="ex-head">
       <p className="ex-crumb">Vận hành chi nhánh › Quy trình đăng ký khuôn mặt</p>
       <h1>Thu thập dữ liệu khuôn mặt</h1>
-      <p className="ex-note">Hệ thống hiện chưa có bước kiểm tra chống giả mạo (liveness). Ảnh chỉ được lưu khi đạt yêu cầu chất lượng.</p>
+      <p className="ex-note">Đăng ký khuôn mặt kiểm tra chất lượng ảnh, góc mặt 5 hướng và độ nhất quán vector; bước chống giả mạo (MiniFASNet liveness) được thực thi khi điểm danh tại Kiosk.</p>
     </div>
     <main className="layout" id="mainContent" inert="">
       <aside>

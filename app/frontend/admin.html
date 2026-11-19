@@ -1,9 +1,13 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tổng quan · Cafe 5TN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&family=Roboto:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="/css/theme.css">
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script type="importmap">{"imports":{"react":"https://esm.sh/react@18.3.1","react-dom/client":"https://esm.sh/react-dom@18.3.1/client?deps=react@18.3.1"}}</script>
@@ -28,6 +32,7 @@
     .hm td.n { font-size: 12px; white-space: nowrap; padding-right: 10px; position: sticky; left: 0; background: #fff; }
     .hm th.d { font-weight: 400; color: #7a6a5c; font-size: 10px; writing-mode: vertical-rl; padding-bottom: 4px; }
   </style>
+<link rel="stylesheet" href="/css/smart-attendance.css">
 </head>
 <body class="bg-[#FDFBF7] text-gray-800 font-sans">
 
@@ -44,6 +49,7 @@
       <div class="flex flex-wrap items-center gap-2">
         <button class="tab-btn active" data-tab="overview">Tổng hợp</button>
         <button class="tab-btn" data-tab="attendance">Bản đồ nhiệt và nhật ký</button>
+        <button class="tab-btn" data-tab="ml">Phân tích AI (ML)</button>
       </div>
     </div>
 
@@ -101,6 +107,34 @@
             </thead>
             <tbody id="tbl-body"></tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: PHÂN TÍCH AI (3 MÔ HÌNH ML) -->
+    <section id="tab-ml" class="tab hidden space-y-4">
+      <div class="grid md:grid-cols-3 gap-4" id="ml-metrics-cards"></div>
+      <div class="bg-slate-800 rounded-xl p-4">
+        <h2 class="font-bold mb-1">1. Cảnh báo bất thường chấm công (Anomaly Detection)</h2>
+        <p class="text-sm text-slate-400 mb-3" id="ml-anomaly-note"></p>
+        <div class="overflow-auto max-h-72">
+          <table class="w-full text-sm"><thead class="sticky top-0 bg-slate-700 text-left"><tr><th class="p-2">Mã sự kiện</th><th class="p-2">Nhân viên</th><th class="p-2">Chi nhánh</th><th class="p-2">Xác suất</th><th class="p-2">Mức độ</th><th class="p-2">Yếu tố chính</th></tr></thead><tbody id="ml-anomaly-body"></tbody></table>
+        </div>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-4">
+        <h2 class="font-bold mb-1">2. Dự báo nguy cơ nghỉ việc 60 ngày (Attrition Prediction)</h2>
+        <p class="text-sm text-slate-400 mb-3" id="ml-attrition-note"></p>
+        <div class="overflow-auto max-h-72">
+          <table class="w-full text-sm"><thead class="sticky top-0 bg-slate-700 text-left"><tr><th class="p-2">Nhân viên</th><th class="p-2">Chi nhánh</th><th class="p-2">Vai trò</th><th class="p-2">Xác suất nghỉ</th><th class="p-2">Nhóm</th><th class="p-2">Yếu tố đóng góp</th></tr></thead><tbody id="ml-attrition-body"></tbody></table>
+        </div>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div><h2 class="font-bold">3. Dự báo nhu cầu nhân sự theo giờ (Staffing Forecast)</h2><p class="text-sm text-slate-400" id="ml-staffing-note"></p></div>
+          <select id="ml-staff-branch" class="bg-slate-700 text-slate-100 rounded px-2 py-1 text-sm"><option value="CN01">CN01</option><option value="CN02">CN02</option><option value="CN03">CN03</option><option value="CN04">CN04</option></select>
+        </div>
+        <div class="overflow-auto max-h-72">
+          <table class="w-full text-sm"><thead class="sticky top-0 bg-slate-700 text-left"><tr><th class="p-2">Ngày</th><th class="p-2">Giờ</th><th class="p-2">Dự báo (người)</th><th class="p-2">Đề xuất</th><th class="p-2">Theo lịch</th><th class="p-2">Chênh lệch</th><th class="p-2">Trạng thái</th></tr></thead><tbody id="ml-staffing-body"></tbody></table>
         </div>
       </div>
     </section>
@@ -242,6 +276,51 @@
       }
     }
 
+    /* ---------- Tab Phân tích AI (ML) ---------- */
+    async function loadMLStaffing() {
+      const b = $('ml-staff-branch')?.value || 'CN01';
+      const st = await get('/api/analytics/ml/staffing?branch_id=' + encodeURIComponent(b) + '&limit=24');
+      if ($('ml-staffing-note')) $('ml-staffing-note').textContent = `Chi nhánh ${st.branch_id} · ${st.understaffed_slots}/${st.total_slots} khung giờ thiếu người dự kiến`;
+      if ($('ml-staffing-body')) {
+        $('ml-staffing-body').innerHTML = st.rows.map(r =>
+          `<tr class="border-b border-slate-700"><td class="p-2">${esc(r.date)}</td><td class="p-2">${esc(r.hour)}:00</td><td class="p-2">${esc(r.predicted_staff)}</td><td class="p-2 font-bold">${esc(r.recommended_staff)}</td><td class="p-2">${esc(r.scheduled_staff ?? '-')}</td><td class="p-2">${esc(r.staff_gap ?? '-')}</td><td class="p-2">${esc(r.status)}</td></tr>`
+        ).join('');
+      }
+    }
+
+    async function initML() {
+      const ov = await get('/api/analytics/ml/overview');
+      if (!ov.ready || !ov.report) {
+        if ($('ml-metrics-cards')) $('ml-metrics-cards').innerHTML = '<div class="bg-slate-800 rounded-xl p-4 col-span-3">Chưa có artifact ML. Chạy <code>app/backend/scripts/train_ml_models.py</code>.</div>';
+        return;
+      }
+      const m = ov.report.models;
+      if ($('ml-metrics-cards')) {
+        $('ml-metrics-cards').innerHTML = `
+          <div class="bg-slate-800 rounded-xl p-4"><p class="text-slate-400 text-xs">MODEL 1 · ANOMALY (${esc(m.anomaly.primary_model)})</p><p class="text-2xl font-bold mt-1">F1 ${esc(m.anomaly.test_metrics.f1)}</p><p class="text-xs text-slate-400 mt-1">ROC-AUC ${esc(m.anomaly.test_metrics.roc_auc)} · PR-AUC ${esc(m.anomaly.test_metrics.pr_auc)}</p></div>
+          <div class="bg-slate-800 rounded-xl p-4"><p class="text-slate-400 text-xs">MODEL 2 · ATTRITION (${esc(m.attrition.primary_model)})</p><p class="text-2xl font-bold mt-1">CV AUC ${esc(m.attrition.group_cv_5fold_comparison[m.attrition.primary_model].group_cv_roc_auc_mean)}</p><p class="text-xs text-slate-400 mt-1">Temporal Test AUC ${esc(m.attrition.test_metrics_temporal.roc_auc)}</p></div>
+          <div class="bg-slate-800 rounded-xl p-4"><p class="text-slate-400 text-xs">MODEL 3 · STAFFING (${esc(m.staffing.primary_model)})</p><p class="text-2xl font-bold mt-1">WAPE ${(m.staffing.test_metrics.wape * 100).toFixed(1)}%</p><p class="text-xs text-slate-400 mt-1">MAE ${esc(m.staffing.test_metrics.mae)} · ±1 người ${(m.staffing.test_metrics.within_1_staff_acc * 100).toFixed(1)}%</p></div>`;
+      }
+      const [an, at] = await Promise.all([
+        get('/api/analytics/ml/anomalies?only_flagged=true&limit=25'),
+        get('/api/analytics/ml/attrition?limit=25'),
+      ]);
+      if ($('ml-anomaly-note')) $('ml-anomaly-note').textContent = `Đã đánh giá ${an.total_evaluated} lượt · ${an.flagged_count} lượt nghi ngờ bất thường`;
+      if ($('ml-anomaly-body')) {
+        $('ml-anomaly-body').innerHTML = an.rows.map(r =>
+          `<tr class="border-b border-slate-700"><td class="p-2">${esc(r.event_id)}</td><td class="p-2">${esc(r.employee_id)}</td><td class="p-2">${esc(r.branch_id)}</td><td class="p-2">${(r.anomaly_prob * 100).toFixed(1)}%</td><td class="p-2">${esc(r.risk_level)}</td><td class="p-2 text-xs">${esc((r.top_reasons || []).map(x => x.feature).join(', '))}</td></tr>`
+        ).join('');
+      }
+      if ($('ml-attrition-note')) $('ml-attrition-note').textContent = `${at.total_employees} nhân viên · ${at.high_risk_count} nhân viên có rủi ro cao · ${m.attrition.limitation_note}`;
+      if ($('ml-attrition-body')) {
+        $('ml-attrition-body').innerHTML = at.rows.map(r =>
+          `<tr class="border-b border-slate-700"><td class="p-2">${esc(r.employee_id)}</td><td class="p-2">${esc(r.branch_id)}</td><td class="p-2">${esc(r.role)}</td><td class="p-2">${(r.attrition_prob * 100).toFixed(1)}%</td><td class="p-2">${esc(r.risk_tier)}</td><td class="p-2 text-xs">${esc((r.top_drivers || []).slice(0, 3).map(x => x.feature).join(', '))}</td></tr>`
+        ).join('');
+      }
+      if ($('ml-staff-branch')) $('ml-staff-branch').onchange = () => loadMLStaffing().catch(console.error);
+      await loadMLStaffing();
+    }
+
     /* ---------- Chuyển tab ---------- */
     const loaded = {};
     function showTab(name) {
@@ -249,7 +328,8 @@
       document.querySelectorAll('.tab-btn[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
       if (!loaded[name]) {
         loaded[name] = true;
-        (name === 'attendance' ? initAttendance : loadOverview)().catch(console.error);
+        const loader = name === 'attendance' ? initAttendance : (name === 'ml' ? initML : loadOverview);
+        loader().catch(console.error);
       }
     }
     document.querySelectorAll('.tab-btn[data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));

@@ -1,5 +1,2 @@
--r requirements.txt
-opencv-python>=4.10,<5
+-r app/backend/requirements.txt
 insightface==0.7.3
-onnxruntime>=1.18,<2
-Pillow>=10,<13

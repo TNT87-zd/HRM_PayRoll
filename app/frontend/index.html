@@ -1,51 +1,5 @@
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cafe 5TN · Hệ thống Quản trị Nhân sự</title>
-  <script>
-  window.location.replace('/admin.html');
-  </script>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-[#F5F1EB] min-h-screen flex flex-col items-center justify-center p-6 font-sans">
-  <div class="text-center mb-10">
-    <div class="w-16 h-16 bg-[#D9962B] text-white rounded-xl mx-auto flex items-center justify-center text-3xl mb-4 shadow-lg">☕</div>
-    <h1 class="text-3xl md:text-4xl font-bold text-[#3D2517]">Hệ thống chấm công thông minh</h1>
-    <p class="text-[#8C6645] mt-2 font-medium">Cafe 5TN · Đồ án HRM & Payroll AI FaceID</p>
-  </div>
-
-  <div class="grid md:grid-cols-2 gap-6 w-full max-w-4xl">
-    <a href="/admin.html" class="bg-white border-2 border-transparent hover:border-[#D9962B] rounded-2xl p-6 shadow-sm transition group">
-      <div class="text-4xl mb-3">📊</div>
-      <h2 class="text-xl font-bold text-[#3D2517] group-hover:text-[#D9962B]">1. Tổng quan (Admin)</h2>
-      <p class="text-gray-500 mt-2 text-sm">Số người có mặt và đi trễ hôm nay, cập nhật theo thời gian thực.</p>
-    </a>
-    
-    <a href="/kiosk.html" class="bg-white border-2 border-transparent hover:border-green-500 rounded-2xl p-6 shadow-sm transition group">
-      <div class="text-4xl mb-3">📸</div>
-      <h2 class="text-xl font-bold text-[#3D2517] group-hover:text-green-600">2. Điểm danh Kiosk</h2>
-      <p class="text-gray-500 mt-2 text-sm">Màn hình Live nhận diện khuôn mặt tại cửa hàng.</p>
-    </a>
-
-    <a href="/enroll.html" class="bg-white border-2 border-transparent hover:border-indigo-500 rounded-2xl p-6 shadow-sm transition group">
-      <div class="text-4xl mb-3">👤</div>
-      <h2 class="text-xl font-bold text-[#3D2517] group-hover:text-indigo-600">3. Đăng ký Khuôn mặt</h2>
-      <p class="text-gray-500 mt-2 text-sm">Tạo hồ sơ nhân viên và thu nhận khuôn mặt nhiều góc.</p>
-    </a>
-
-    <a href="/portal.html" class="bg-white border-2 border-transparent hover:border-orange-500 rounded-2xl p-6 shadow-sm transition group">
-      <div class="text-4xl mb-3">💰</div>
-      <h2 class="text-xl font-bold text-[#3D2517] group-hover:text-orange-600">4. Quản lý Lịch & Lương (Portal)</h2>
-      <p class="text-gray-500 mt-2 text-sm">Phân ca, bảng công, nghỉ phép và chốt phiếu lương.</p>
-    </a>
-
-    <a href="/admin.html#chuyen-can" class="md:col-span-2 bg-white border-2 border-transparent hover:border-[#8A4B12] rounded-2xl p-6 shadow-sm transition group">
-      <div class="text-4xl mb-3">🗓️</div>
-      <h2 class="text-xl font-bold text-[#3D2517] group-hover:text-[#8A4B12]">5. Thống kê chuyên cần</h2>
-      <p class="text-gray-500 mt-2 text-sm">Bản đồ nhiệt đi trễ theo nhân viên và ngày, nhật ký chấm công, xuất Excel.</p>
-    </a>
-  </div>
-</body>
-</html>
+<!doctype html>
+<html lang="vi" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Smart Attendance · Cafe 5TN</title><link rel="stylesheet" href="/css/smart-attendance.css"></head>
+<body class="smart-home"><header class="home-nav"><a class="home-brand" href="/"><span class="brand-icon">◎</span><span><strong>SMART<span>ATTEND</span></strong><small>CAFE 5TN · HRM</small></span></a><nav aria-label="Điều hướng chính"><a href="/" aria-current="page">Home</a><a href="/kiosk.html">Mark Attendance</a><a href="/portal.html">Dashboard</a><a href="/admin.html">Admin</a></nav><a class="home-button" href="/portal.html">Đăng nhập</a></header>
+<main><section class="home-hero"><div><span class="home-badge">AI FACE ATTENDANCE · CAFE 5TN</span><h1>Điểm danh thông minh.<br><span>Vận hành nhẹ nhàng hơn.</span></h1><p>Nhận diện khuôn mặt, theo dõi chuyên cần và quản lý nhân sự trong một trải nghiệm rõ ràng cho cả nhân viên lẫn quản lý.</p><div class="home-actions"><a class="home-button" href="/kiosk.html">Điểm danh <span aria-hidden="true">→</span></a><a class="home-button outline" href="/portal.html">Vào hệ thống</a></div></div><div class="home-camera"><div class="home-orb" aria-hidden="true">◎</div><h2>Điểm danh bằng khuôn mặt</h2><p>Đăng nhập và mở Kiosk để bắt đầu</p><a class="home-badge" href="/kiosk.html">Mở camera →</a></div></section>
+<section class="home-features"><p class="home-eyebrow">NĂNG LỰC CỐT LÕI</p><h2>Từ camera đến quyết định</h2><div class="home-grid"><a href="/enroll.html"><span class="feature-symbol">◎</span><h3>Nhận diện khuôn mặt</h3><p>Đăng ký hồ sơ và thu nhận khuôn mặt cho nhân viên.</p></a><a href="/portal.html#schedule"><span class="feature-symbol">▦</span><h3>Quản lý lịch làm việc</h3><p>Phân ca, theo dõi bảng công và duyệt đơn nghỉ phép.</p></a><a href="/admin.html"><span class="feature-symbol">▥</span><h3>Báo cáo trực quan</h3><p>Theo dõi chuyên cần, giờ công và tiền lương trong hệ thống.</p></a></div><p class="home-eyebrow">QUY TRÌNH</p><h2>Ba bước, một lượt ghi nhận</h2><div class="home-grid home-steps"><article><b>01</b><h3>Đăng nhập</h3><p>Sử dụng tài khoản đã được cấp</p></article><article><b>02</b><h3>Mở Kiosk</h3><p>Cho phép camera và vị trí tại cửa hàng</p></article><article><b>03</b><h3>Ghi nhận</h3><p>Nhận diện và kiểm tra kết quả chấm công</p></article></div></section></main><footer>Smart Attendance · Cafe 5TN · Nhân sự & tiền lương</footer></body></html>

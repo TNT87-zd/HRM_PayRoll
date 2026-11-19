@@ -16,6 +16,7 @@ from cv.head_pose import PoseEstimator
 from hrm import store as workflow_store
 from hrm.api import router as workflow_router
 from hrm.auth import router as workflow_auth_router
+from ml.service import MLAnalyticsService
 
 logger = logging.getLogger("uvicorn.error")
 mimetypes.init()
@@ -23,7 +24,7 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
 
-def create_app(settings=None, face_engine=None, pose_estimator=None):
+def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_detector=None):
     settings = settings or Settings()
 
     @asynccontextmanager
@@ -34,15 +35,24 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
         application.state.engine, application.state.session_factory = engine, factory
         with factory() as db:
             seed_employees(db, settings)
-        face = FaceService(settings, factory, engine=face_engine)
+        estimator = pose_estimator or PoseEstimator(settings.landmark_model)
+        auto_load_liveness = (face_engine is None) if liveness_detector is None else False
+        face = FaceService(
+            settings,
+            factory,
+            engine=face_engine,
+            liveness_detector=liveness_detector,
+            pose_estimator=estimator,
+            auto_load_liveness=auto_load_liveness,
+        )
         application.state.face = face
         face.startup()
         face.import_legacy_gallery()
-        estimator = pose_estimator or PoseEstimator(settings.landmark_model)
         enrollment = EnrollmentService(settings, factory, face, estimator)
         application.state.enrollment = enrollment
         with factory() as db:
             enrollment.cleanup(db)
+        application.state.ml = MLAnalyticsService(settings.data_dir, settings.ml_models_dir)
         application.state.dummy_password_hash = auth.hash_password("invalid-login-password")
         yield
         if hasattr(estimator, "close"):
@@ -74,6 +84,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
             if content_length.isdigit() and int(content_length) > 55 * 1024 * 1024:
                 return JSONResponse({"detail": "Yêu cầu vượt giới hạn dung lượng"}, status_code=413)
         token = analytics.repository_factory.set(getattr(application.state, "session_factory", None))
+        ml_token = analytics.ml_service_var.set(getattr(application.state, "ml", None))
         workflow_token = workflow_store.context.set((getattr(application.state, "session_factory", None), settings))
         try:
             response = await call_next(request)
@@ -83,6 +94,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
             return response
         finally:
             analytics.repository_factory.reset(token)
+            analytics.ml_service_var.reset(ml_token)
             workflow_store.context.reset(workflow_token)
 
     application.include_router(auth.router)
@@ -100,7 +112,10 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
                 "pose_model_available": settings.landmark_model.is_file() and importlib.util.find_spec("mediapipe") is not None,
                 "web_assets_available": (PROJECT_ROOT / "app/frontend/vendor/mediapipe/vision_bundle.mjs").is_file(),
                 "gallery_size": len(face.gallery), "gallery_version": face.gallery_version,
-                "preprocessing_policy": "baseline", "liveness_enabled": False,
+                "preprocessing_policy": "baseline",
+                "liveness_enabled": face.liveness_enabled,
+                "liveness_models": face.liveness_models,
+                "liveness_threshold": settings.liveness_threshold,
                 "threshold": settings.threshold, "min_margin": settings.min_margin}
 
     @application.get("/api/face-assets/face_landmarker.task", include_in_schema=False)

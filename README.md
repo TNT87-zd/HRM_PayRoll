@@ -6,9 +6,30 @@ Hướng dẫn nhận nhánh, chạy Windows, chuyển dữ liệu cũ và kiể
 
 Chạy `./run.sh`, sau đó mở [đăng ký nhân viên](http://127.0.0.1:8000/enroll.html).
 
-Cài đặt thư viện, model, tài khoản quản lý, kiểm thử và hiệu chỉnh nhận diện: [hướng dẫn triển khai](docs/employee-registration-implementation.md).
+Cài đặt thư viện, model (MediaPipe + MiniFASNet liveness), tài khoản quản lý, kiểm thử và hiệu chỉnh nhận diện: [hướng dẫn triển khai](docs/employee-registration-implementation.md).
+
+Báo cáo đánh giá kỹ thuật 3 mô hình ML, liveness và trạng thái nghiệm thu: [docs/ml-and-acceptance-report.md](docs/ml-and-acceptance-report.md).
 
 Thiết kế chức năng: [kế hoạch đăng ký nhân viên](docs/employee-registration-plan.md).
+
+## Script ML, Backup & Docker
+
+```bash
+# Cài dependency đã ghim (gồm openpyxl, ML & CV)
+.venv/bin/python -m pip install -r app/backend/requirements-dev.txt
+
+# Tải & kiểm tra checksum MediaPipe + MiniFASNet liveness ONNX
+.venv/bin/python app/backend/scripts/setup_face_assets.py
+
+# Huấn luyện & xuất metrics cho 3 mô hình ML (anomaly, attrition, staffing) vào models/ml/
+.venv/bin/python app/backend/scripts/train_ml_models.py
+
+# Sao lưu nóng SQLite (WAL safe) + kiểm tra SHA-256 & integrity
+.venv/bin/python app/backend/scripts/backup_sqlite.py --keep 14
+
+# Đóng gói chạy bằng Docker Compose
+docker compose up --build
+```
 
 ## Chạy Windows / PowerShell
 

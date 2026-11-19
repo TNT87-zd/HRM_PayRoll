@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import numpy as np
 from sqlalchemy import select
 from config import PROJECT_ROOT, Settings
+from cv.liveness import PassiveLivenessDetector
 from cv.matching import l2_normalize, match, validate_embeddings
 from models import Employee, FaceTemplate, MigrationRecord
 from services.geofence import GEOFENCE_RADIUS_M
@@ -16,13 +17,27 @@ EMPLOYEES_CSV = PROJECT_ROOT / "data/clean/employees.csv"
 
 
 class FaceService:
-    def __init__(self, settings=None, session_factory=None, engine=None):
+    def __init__(self, settings=None, session_factory=None, engine=None,
+                 liveness_detector=None, pose_estimator=None, auto_load_liveness=True):
         self.settings, self.session_factory = settings or Settings(), session_factory
         self.engine = engine
+        self.liveness_detector = liveness_detector
+        self.pose_estimator = pose_estimator
+        self._auto_load_liveness = auto_load_liveness
         self.gallery, self.names, self.template_ids = {}, {}, {}
         self.gallery_version = "empty"
         self.error = None
         self.lock = threading.RLock()
+
+    @property
+    def liveness_enabled(self) -> bool:
+        return bool(self.settings.liveness_enabled and self.liveness_detector is not None)
+
+    @property
+    def liveness_models(self) -> list[str]:
+        if not self.liveness_enabled:
+            return []
+        return list(getattr(self.liveness_detector, "model_names", ["custom"]))
 
     def startup(self, db=None):
         if self.engine is None:
@@ -33,6 +48,17 @@ class FaceService:
             except Exception as exc:
                 self.error = str(exc)
                 logger.warning("FaceEngine chưa sẵn sàng: %s", exc)
+        if self.liveness_detector is None and self._auto_load_liveness and self.settings.liveness_enabled:
+            try:
+                self.liveness_detector = PassiveLivenessDetector.from_dir(
+                    self.settings.liveness_dir,
+                    threshold=self.settings.liveness_threshold,
+                    providers=["CPUExecutionProvider"],
+                )
+                if self.liveness_detector is None:
+                    logger.warning("Chưa tìm thấy model liveness ONNX tại %s", self.settings.liveness_dir)
+            except Exception as exc:
+                logger.warning("Không nạp được model liveness ONNX: %s", exc)
         model_path = getattr(self.engine, "rec_model_path", None)
         if model_path:
             digest = hashlib.sha256()
@@ -127,6 +153,16 @@ class FaceService:
             if not report.is_valid or face.embedding is None:
                 result["reason"] = "multiple_faces" if "multiple_faces" in report.reasons else "low_quality"
                 return result
+            if self.liveness_enabled:
+                liveness = self.liveness_detector.evaluate(
+                    img_bgr,
+                    face.bbox,
+                    threshold=self.settings.liveness_threshold,
+                )
+                result["liveness_score"] = liveness.score
+                if not liveness.passed:
+                    result["reason"] = "spoof"
+                    return result
             candidate = match(face.embedding, self.gallery, self.settings.threshold, self.settings.min_margin)
             result["similarity"] = round(candidate.similarity, 4)
             result["reason"] = candidate.reason

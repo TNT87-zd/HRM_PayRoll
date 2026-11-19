@@ -8,6 +8,7 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from config import PROJECT_ROOT
+from cv.liveness import check_active_pose_motion, check_temporal_liveness
 from database import get_db
 from models import AttendanceRecord
 from routers.auth import same_origin, require_operator
@@ -16,14 +17,47 @@ from schemas import RecognizeResponse
 
 router = APIRouter()
 
-def recognize_group(face, images, device_id="", lat=None, lon=None):
+def recognize_group(face, images, device_id="", lat=None, lon=None, active_challenge=False):
+    if face.liveness_enabled and len(images) >= 2:
+        temporal_ok, _ = check_temporal_liveness(
+            images,
+            min_mean_abs_diff=face.settings.liveness_min_temporal_diff,
+        )
+        if not temporal_ok:
+            return {
+                "matched": False,
+                "employee_id": None,
+                "full_name": None,
+                "similarity": 0.0,
+                "reason": "spoof",
+                "bbox": None,
+                "liveness_score": 0.0,
+                "distance_m": None,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "gallery_version": face.gallery_version,
+                "recorded": False,
+            }
     results = [face.recognize(image, device_id, lat, lon) for image in images]
     failed = next((result for result in results if not result["matched"]), None)
     if failed:
         return failed
     if len({result["employee_id"] for result in results}) != 1:
         return {**results[-1], "matched": False, "employee_id": None, "full_name": None, "reason": "unstable_identity"}
-    return {**results[-1], "similarity": min(result["similarity"] for result in results)}
+    if face.liveness_enabled and (active_challenge or face.settings.active_liveness_required) and face.pose_estimator is not None and len(images) >= 2:
+        try:
+            poses = [face.pose_estimator.analyze(img) for img in images]
+            motion_ok, _ = check_active_pose_motion(poses, min_delta_deg=1.5)
+            if not motion_ok:
+                return {**results[-1], "matched": False, "employee_id": None, "full_name": None, "reason": "spoof"}
+        except (ValueError, RuntimeError):
+            return {**results[-1], "matched": False, "employee_id": None, "full_name": None, "reason": "low_quality"}
+    liveness_scores = [r["liveness_score"] for r in results if r.get("liveness_score") is not None]
+    agg_liveness = min(liveness_scores) if liveness_scores else None
+    return {
+        **results[-1],
+        "similarity": min(result["similarity"] for result in results),
+        "liveness_score": agg_liveness,
+    }
 
 
 def record_attendance(db, face, result, device_id, scan_type, actor="kiosk"):
@@ -68,6 +102,7 @@ async def recognize(
     scan_type: str = Form(...),
     lat: float | None = Form(None),
     lon: float | None = Form(None),
+    active_challenge: bool = Form(False),
     db=Depends(get_db),
     account=Depends(require_operator),
 ):
@@ -107,7 +142,7 @@ async def recognize(
     if face.engine is None:
         raise HTTPException(503,"Model nhận diện chưa sẵn sàng; kiểm tra /api/health")
     images = await receive_recognition_images(upload_list, request.app.state.settings)
-    result = await run_in_threadpool(recognize_group, face, images, device_id, lat, lon)
+    result = await run_in_threadpool(recognize_group, face, images, device_id, lat, lon, active_challenge)
     result = await run_in_threadpool(record_attendance, db, face, result, device_id, scan_type, account.username)
     if result.get("recorded"):
         await manager.broadcast({

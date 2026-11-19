@@ -5,6 +5,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 FACE_THRESHOLD, FACE_MIN_MARGIN = 0.55, 0.08
+LIVENESS_THRESHOLD, LIVENESS_MIN_TEMPORAL_DIFF = 0.70, 0.40
 DUPLICATE_WINDOW_SEC, GEOFENCE_RADIUS_M = 60, 50
 POSES = ("front", "left", "right", "up", "down")
 CONSENT_VERSION = "face-attendance-v1"
@@ -18,6 +19,12 @@ class Settings:
     storage_dir: Path = field(default_factory=lambda: Path(os.getenv("HRM_STORAGE_DIR", PROJECT_ROOT / "data/private")))
     database_url: str = field(default_factory=lambda: os.getenv("HRM_DB_URL", ""))
     landmark_model: Path = field(default_factory=lambda: PROJECT_ROOT / "models/mediapipe/face_landmarker.task")
+    liveness_dir: Path = field(default_factory=lambda: Path(os.getenv("HRM_LIVENESS_DIR", PROJECT_ROOT / "models/liveness")))
+    liveness_enabled: bool = field(default_factory=lambda: os.getenv("HRM_LIVENESS_ENABLED", "1") == "1")
+    liveness_threshold: float = field(default_factory=lambda: float(os.getenv("HRM_LIVENESS_THRESHOLD", LIVENESS_THRESHOLD)))
+    liveness_min_temporal_diff: float = field(default_factory=lambda: float(os.getenv("HRM_LIVENESS_MIN_TEMPORAL_DIFF", LIVENESS_MIN_TEMPORAL_DIFF)))
+    active_liveness_required: bool = field(default_factory=lambda: os.getenv("HRM_ACTIVE_LIVENESS_REQUIRED", "0") == "1")
+    ml_models_dir: Path = field(default_factory=lambda: Path(os.getenv("HRM_ML_MODELS_DIR", PROJECT_ROOT / "models/ml")))
     threshold: float = field(default_factory=lambda: float(os.getenv("HRM_FACE_THRESHOLD", FACE_THRESHOLD)))
     min_margin: float = field(default_factory=lambda: float(os.getenv("HRM_FACE_MIN_MARGIN", FACE_MIN_MARGIN)))
     session_ttl: int = 1800
@@ -31,7 +38,11 @@ class Settings:
 
     def __post_init__(self):
         self.data_dir, self.storage_dir = Path(self.data_dir), Path(self.storage_dir)
-        self.landmark_model = Path(self.landmark_model)
+        self.landmark_model, self.liveness_dir, self.ml_models_dir = (
+            Path(self.landmark_model),
+            Path(self.liveness_dir),
+            Path(self.ml_models_dir),
+        )
         if not self.database_url:
             self.database_url = f"sqlite:///{self.storage_dir / 'hrm.sqlite3'}"
 

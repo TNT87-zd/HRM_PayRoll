@@ -71,6 +71,57 @@ def test_no_schedule_never_records_success(env):
         assert db.scalar(select(func.count()).select_from(AttendanceRecord))==0
 
 
+def test_employee_shift_request_approval_and_in_app_notification(env,monkeypatch):
+    app,c,*_=env
+    employee=profile(c).json()['employee_id']
+    with app.state.session_factory() as db:
+        account=User(username='shiftstaff',password_hash=hash_password('staff-password-123'),role='employee')
+        db.add(account);db.flush()
+        db.add(UserEmployee(user_id=account.id,employee_id=employee));db.commit()
+    c.post('/api/auth/logout')
+    assert c.post('/api/auth/login',json={'username':'shiftstaff','password':'staff-password-123'}).status_code==200
+    start=datetime.now(VN)+timedelta(days=3)
+    start=start.replace(hour=8,minute=0,second=0,microsecond=0)
+    body={'employee_id':employee,'start':start.isoformat(),'end':(start+timedelta(hours=8)).isoformat(),'note':'Xin đăng ký ca sáng'}
+    created=c.post('/api/hrm/shift-requests',json=body)
+    assert created.status_code==201
+    key=created.json()['request_id']
+    assert c.post('/api/hrm/shift-requests',json={**body,'employee_id':'other'}).status_code==403
+    assert c.post(f'/api/hrm/shift-requests/{key}/decision',json={'status':'approved'}).status_code==403
+    assert len(c.get('/api/hrm/shift-requests').json())==1
+    c.post('/api/auth/logout')
+    assert c.post('/api/auth/login',json={'username':'manager','password':'test-enrollment-password'}).status_code==200
+    assert c.post(f'/api/hrm/shift-requests/{key}/decision',json={'status':'approved'}).status_code==200
+    assert c.post(f'/api/hrm/shift-requests/{key}/decision',json={'status':'approved'}).status_code==409
+    assert any(s['shift_id']=='REQ-'+key for s in c.get('/api/hrm/shifts',params={'month':start.strftime('%Y-%m')}).json())
+    c.post('/api/auth/logout')
+    c.post('/api/auth/login',json={'username':'shiftstaff','password':'staff-password-123'})
+    notifications=c.get('/api/hrm/notifications').json()
+    assert len(notifications)==1 and notifications[0]['recipient']==employee
+    assert c.post('/api/hrm/notifications/'+notifications[0]['notification_id']+'/read',json={'read':True}).json()['read']
+    assert c.put('/api/hrm/notifications/zalo/contact',json={'phone':'84912345678','opt_in':True}).status_code==200
+    assert c.get('/api/hrm/notifications/zalo/contact').json()['phone']=='84912345678'
+    c.post('/api/auth/logout')
+    c.post('/api/auth/login',json={'username':'manager','password':'test-enrollment-password'})
+    for name in ('ZALO_ACCESS_TOKEN','ZALO_TEMPLATE_ID','ZALO_TEMPLATE_DATA_JSON'):
+        monkeypatch.delenv(name,raising=False)
+    assert c.get('/api/hrm/notifications/zalo/status').json()['awaiting_configuration']==1
+    assert c.post('/api/hrm/notifications/zalo/dispatch').status_code==409
+    import io, json
+    from hrm import api as hrm_api
+    sent=[]
+    def fake_zalo(request,timeout):
+        sent.append(json.loads(request.data))
+        return io.BytesIO(b'{"error":0,"message":"Success"}')
+    monkeypatch.setattr(hrm_api.urllib.request,'urlopen',fake_zalo)
+    monkeypatch.setenv('ZALO_ACCESS_TOKEN','test-token')
+    monkeypatch.setenv('ZALO_TEMPLATE_ID','approved-template')
+    monkeypatch.setenv('ZALO_TEMPLATE_DATA_JSON','{"employee_code":"{employee_id}","content":"{message}"}')
+    assert c.post('/api/hrm/notifications/zalo/dispatch').json()['sent']==1
+    assert sent[0]['phone']=='84912345678' and sent[0]['template_id']=='approved-template'
+    assert c.post('/api/hrm/notifications/zalo/dispatch').json()['sent']==0
+
+
 def test_leave_and_employee_scope(env):
     app,c,*_=env
     a=profile(c).json()['employee_id']; b=profile(c).json()['employee_id']

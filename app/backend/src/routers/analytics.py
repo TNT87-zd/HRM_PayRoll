@@ -2,19 +2,92 @@ import io
 import os
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Literal, Optional
 
 import pandas as pd
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from config import Settings
+from ml.service import MLAnalyticsService
 from models import AttendanceRecord, Employee
 from hrm.data_snapshot import daily_rows
 from hrm import store as workflow_store
 
 repository_factory = ContextVar("analytics_repository_factory", default=None)
+ml_service_var: ContextVar[Optional[MLAnalyticsService]] = ContextVar("analytics_ml_service", default=None)
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
+
+
+class AnomalyPredictInput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    branch_id: str = "CN01"
+    role: str = "phuc_vu"
+    contract_type: Literal["FT", "PT"] = "FT"
+    tenure_days: int = Field(default=180, ge=0)
+    hour: int = Field(default=8, ge=0, le=23)
+    dow: int = Field(default=1, ge=0, le=6)
+    is_weekend: int = Field(default=0, ge=0, le=1)
+    is_holiday: int = Field(default=0, ge=0, le=1)
+    event_is_checkout: int = Field(default=0, ge=0, le=1)
+    method_qr: int = Field(default=0, ge=0, le=1)
+    is_manual: int = Field(default=0, ge=0, le=1)
+    has_face_score: int = Field(default=1, ge=0, le=1)
+    face_similarity: Optional[float] = 0.78
+    liveness_score: Optional[float] = 0.94
+    gps_distance_m: float = Field(default=5.0, ge=0.0)
+    scheduled_present: int = Field(default=1, ge=0, le=1)
+    minutes_from_plan: Optional[float] = 0.0
+    secs_since_prev_emp_event: Optional[float] = 28800.0
+    secs_since_prev_device_event: Optional[float] = 600.0
+    events_same_day_so_far: int = Field(default=1, ge=0)
+    minute_dev_vs_own_30: Optional[float] = 0.0
+    minute_z_vs_own_30: Optional[float] = 0.0
+    sim_dev_vs_own_30: Optional[float] = 0.0
+
+
+class AttritionPredictInput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    branch_id: str = "CN01"
+    role: str = "phuc_vu"
+    contract_type: Literal["FT", "PT"] = "PT"
+    is_student: int = Field(default=0, ge=0, le=1)
+    tenure_days: int = Field(default=180, ge=0)
+    wage_ratio: float = Field(default=1.0, gt=0)
+    sched_90d: int = Field(default=45, ge=0)
+    present_90d: int = Field(default=43, ge=0)
+    late_rate_90d: float = Field(default=0.1, ge=0.0, le=1.0)
+    late_rate_30d: float = Field(default=0.1, ge=0.0, le=1.0)
+    avg_late_minutes_90d: float = Field(default=2.0, ge=0.0)
+    absent_90d: int = Field(default=0, ge=0)
+    leave_days_90d: int = Field(default=1, ge=0)
+    ot_hours_90d: float = Field(default=8.0, ge=0.0)
+    avg_weekly_hours_90d: float = Field(default=32.0, ge=0.0)
+    manual_fix_90d: int = Field(default=0, ge=0)
+    branch_turnover_90d: float = Field(default=0.1, ge=0.0, le=1.0)
+    month_of_year: int = Field(default=11, ge=1, le=12)
+
+
+class StaffingPredictInput(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    branch_id: str = "CN01"
+    hour: int = Field(default=8, ge=0, le=23)
+    dow: int = Field(default=5, ge=0, le=6)
+    month: int = Field(default=11, ge=1, le=12)
+    is_holiday: int = Field(default=0, ge=0, le=1)
+    is_rain: int = Field(default=0, ge=0, le=1)
+    orders_lag_7d: Optional[float] = 20.0
+    scheduled_staff: Optional[float] = None
+
+
+def _get_ml_service() -> MLAnalyticsService:
+    svc = ml_service_var.get()
+    if svc is not None:
+        return svc
+    s = Settings()
+    return MLAnalyticsService(s.data_dir, s.ml_models_dir)
 
 # Định vị thư mục data/clean an toàn (hỗ trợ cả chạy qua app hoặc standalone)
 try:
@@ -386,3 +459,61 @@ def export(branch_id: str | None = None, start: str | None = None,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="cham_cong.xlsx"'},
     )
+
+
+@router.get("/ml/overview")
+def ml_overview():
+    return _get_ml_service().overview()
+
+
+@router.get("/ml/anomalies")
+def ml_anomalies(limit: int = 50, split: str = "test", only_flagged: bool = False):
+    try:
+        return _get_ml_service().list_anomalies(
+            limit=limit,
+            split=split,
+            only_flagged=only_flagged,
+            db_factory=repository_factory.get(),
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/ml/anomaly/predict")
+def ml_anomaly_predict(payload: AnomalyPredictInput):
+    try:
+        return _get_ml_service().score_anomaly([payload.model_dump()])[0]
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.get("/ml/attrition")
+def ml_attrition(limit: int = 50, split: str = "test"):
+    try:
+        return _get_ml_service().list_attrition(limit=limit, split=split)
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/ml/attrition/predict")
+def ml_attrition_predict(payload: AttritionPredictInput):
+    try:
+        return _get_ml_service().score_attrition([payload.model_dump()])[0]
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.get("/ml/staffing")
+def ml_staffing(branch_id: str = "CN01", split: str = "test", limit: int = 32):
+    try:
+        return _get_ml_service().list_staffing(branch_id=branch_id, split=split, limit=limit)
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/ml/staffing/predict")
+def ml_staffing_predict(payload: StaffingPredictInput):
+    try:
+        return _get_ml_service().forecast_staffing([payload.model_dump()])[0]
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
