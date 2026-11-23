@@ -3,8 +3,9 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
-from sqlalchemy import select, text
+from sqlalchemy import select
 from config import PROJECT_ROOT
+from database import begin_write
 from models import Employee, AttendanceRecord, AttendanceAssignment, WorkflowRecord, WorkflowAudit
 from hrm.core import VN, dt
 
@@ -20,7 +21,7 @@ def db(write=False):
     with factory() as session:
         try:
             if write:
-                session.execute(text("BEGIN IMMEDIATE"))
+                begin_write(session)
             yield session
             session.commit()
         except Exception:

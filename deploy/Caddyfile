@@ -1,0 +1,5 @@
+{$HRM_DOMAIN} {
+    @first_setup path /api/auth/setup /api/auth/setup/
+    respond @first_setup 404
+    reverse_proxy app:8000
+}

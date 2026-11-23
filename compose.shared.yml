@@ -1,0 +1,77 @@
+name: hrm-shared
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hrm
+      POSTGRES_USER: hrm
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hrm -d hrm"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [database]
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HRM_DB_HOST: postgres
+      HRM_DB_NAME: hrm
+      HRM_DB_USER: hrm
+      HRM_DB_PASSWORD_FILE: /run/secrets/postgres_password
+      HRM_SECURE_COOKIE: "1"
+    secrets: [postgres_password]
+    volumes:
+      - private_data:/app/data/private
+      - payroll_reports:/app/data/reports
+      - face_models:/app/models/insightface/models/buffalo_l
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/auth/status', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [web, database]
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      HRM_DOMAIN: ${HRM_DOMAIN:?Set HRM_DOMAIN in deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [web]
+
+secrets:
+  postgres_password:
+    file: ./deploy/secrets/postgres_password.txt
+
+networks:
+  web:
+  database:
+    internal: true
+
+volumes:
+  postgres_data:
+  private_data:
+  payroll_reports:
+  face_models:
+  caddy_data:
+  caddy_config:

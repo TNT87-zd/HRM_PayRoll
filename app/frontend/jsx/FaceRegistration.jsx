@@ -35,8 +35,7 @@ const FaceRegistration = () => (
                     <label>Ngày vào làm<input name="hire_date" id="hireDate" type="date" required /></label>
                     <label>Chi nhánh<select name="branch_id" id="branchId" required><option value="">Chọn chi nhánh</option></select></label>
                     <label>Vị trí trong cửa hàng<select name="role" id="role" required><option value="">Chọn vị trí</option></select></label>
-                    <label id="contractTypeLabel" hidden>Loại hợp đồng<select name="contract_type" id="contractType"><option value="">Chưa cập nhật</option><option value="FT">FT · Toàn thời gian</option><option value="PT">PT · Bán thời gian</option></select></label>
-                    <label id="salaryLabel" hidden>Lương tháng (VND)<input id="salary" type="number" min="1" step="1" inputMode="numeric" placeholder="Nhập mức lương" /></label>
+                    <label>Loại hợp đồng<select name="contract_type" id="contractType" required><option value="FT">FT · Toàn thời gian</option><option value="PT">PT · Bán thời gian</option></select></label>
                     <label id="employmentLabel" hidden>Trạng thái làm việc<select id="employmentStatus"><option value="active">Đang làm việc</option><option value="inactive">Ngừng hoạt động</option></select></label>
                   </div>
                   <div className="row form-actions"><button id="saveProfile" type="submit" className="primary">Lưu hồ sơ</button><span id="profileHelp" className="muted small">Hệ thống cấp mã nhân viên khi lưu. Hợp đồng và lương có thể bổ sung sau.</span></div>

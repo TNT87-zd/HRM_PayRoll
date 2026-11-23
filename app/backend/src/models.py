@@ -1,6 +1,6 @@
 """Persistent employee profiles, face templates and revocable access sessions."""
 import time
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 from database import Base
 
@@ -139,3 +139,12 @@ class UserEmployee(Base):
     __tablename__ = "user_employees"
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.employee_id"), unique=True)
+
+
+class LegacyHoliday(Base):
+    """Calendar records retained from older installations."""
+    __tablename__ = "holidays"
+    holiday_date: Mapped[str] = mapped_column(Text, primary_key=True)
+    holiday_name: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text, server_default=text("CAST(CURRENT_TIMESTAMP AS TEXT)"))
+    updated_at: Mapped[str] = mapped_column(Text, server_default=text("CAST(CURRENT_TIMESTAMP AS TEXT)"))

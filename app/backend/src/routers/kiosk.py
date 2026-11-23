@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from config import PROJECT_ROOT
 from cv.liveness import check_active_pose_motion, check_temporal_liveness
-from database import get_db
+from database import begin_write, get_db
 from models import AttendanceRecord
 from routers.auth import same_origin, require_operator
 from routers.ws import manager
@@ -64,16 +64,13 @@ def record_attendance(db, face, result, device_id, scan_type, actor="kiosk"):
     """Serialize duplicate checks and persist one canonical attendance record + assignment."""
     if not result["matched"]:
         return result
-    from sqlalchemy import text
     from hrm.api import record_event
     from hrm.core import VN
-    from hrm.store import get
-    from models import AttendanceAssignment
     # Recognition only read the gallery; end that transaction before acquiring the write lock.
     db.rollback()
     with face.lock:
-        db.execute(text("BEGIN IMMEDIATE"))
         try:
+            begin_write(db)
             now_dt = datetime.now(VN)
             # Detect duplicates across all scheduled events, not just this request.
             previous = db.scalar(select(AttendanceRecord).where(

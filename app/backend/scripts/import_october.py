@@ -5,12 +5,14 @@ from datetime import datetime
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sqlalchemy.engine import make_url
-from config import Settings
+from dotenv import load_dotenv
+from config import PROJECT_ROOT, Settings
 from database import open_database
 from hrm import store
 from hrm.october_import import import_october
 
 def main():
+    load_dotenv(PROJECT_ROOT / '.env')
     cfg=Settings(); url=make_url(cfg.database_url)
     if url.get_backend_name()!='sqlite' or not url.database or url.database==':memory:':
         raise SystemExit('Trình nhập này chỉ hỗ trợ SQLite có file, đúng cấu hình dự án.')

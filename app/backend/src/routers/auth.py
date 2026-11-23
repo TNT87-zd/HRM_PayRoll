@@ -6,8 +6,7 @@ import time
 from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select, update
-from sqlalchemy.dialects.sqlite import insert
-from database import get_db
+from database import get_db, insert_if_missing
 from models import Counter, LoginSession, User
 from schemas import Credentials
 
@@ -68,8 +67,7 @@ def same_origin(request: Request):
             raise HTTPException(403, "Nguồn gửi yêu cầu không hợp lệ")
 
 
-def require_user(request: Request, db=Depends(get_db)):
-    same_origin(request)
+def session_user(request: Request, db=Depends(get_db)):
     if request.app.state.settings.demo_mode and local_setup_allowed(request):
         user = db.scalar(select(User).where(User.username == DEMO_USERNAME))
         if user is None or not user.enabled or user.role != "manager":
@@ -78,8 +76,13 @@ def require_user(request: Request, db=Depends(get_db)):
     token = request.cookies.get(COOKIE, "")
     login = db.get(LoginSession, hashlib.sha256(token.encode()).hexdigest()) if token else None
     user = db.get(User, login.user_id) if login and login.expires_at > time.time() else None
-    if user is None or not user.enabled:
-        raise HTTPException(401, "Vui lòng đăng nhập HR/quản lý")
+    return user if user and user.enabled else None
+
+
+def require_user(request: Request, user=Depends(session_user)):
+    same_origin(request)
+    if user is None:
+        raise HTTPException(401, "Vui lòng đăng nhập")
     return user
 
 
@@ -110,7 +113,7 @@ def setup(payload: Credentials, request: Request, response: Response, db=Depends
     same_origin(request)
     if not local_setup_allowed(request):
         raise HTTPException(403, "Thiết lập tài khoản đầu tiên từ localhost")
-    db.execute(insert(Counter).values(name="auth_setup", value=0).on_conflict_do_nothing())
+    insert_if_missing(db, Counter, name="auth_setup", value=0)
     db.execute(update(Counter).where(Counter.name == "auth_setup").values(value=Counter.value + 1))
     if db.scalar(select(User.id).where(User.username != DEMO_USERNAME).limit(1)) is not None:
         db.rollback()

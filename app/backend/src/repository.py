@@ -1,4 +1,4 @@
-"""Employee writes live in SQLite; the seed CSV is imported once."""
+"""Employee repository. The seed CSV is imported once per database."""
 import csv
 import hashlib
 import json
@@ -6,8 +6,8 @@ import re
 from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy import select, update
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
+from database import insert_if_missing
 from models import Counter, Employee, MigrationRecord
 from schemas import ROLE_VN
 
@@ -59,7 +59,7 @@ def seed_employees(db, settings):
     db.flush()
     ids = db.scalars(select(Employee.employee_id)).all()
     largest = max([int(x[2:]) for x in ids if re.fullmatch(r"NV\d+", x)] or [0])
-    db.execute(insert(Counter).values(name="employee", value=largest).on_conflict_do_nothing())
+    insert_if_missing(db, Counter, name="employee", value=largest)
     db.add(MigrationRecord(name="employees-csv-v1", detail=json.dumps({"imported": imported, "duplicates": duplicates})))
     db.commit()
 
@@ -71,15 +71,16 @@ def employee_or_404(db, employee_id):
     return employee
 
 
-def validate_reference(payload, settings):
+def validate_reference(payload, settings, *, check_shift=True):
     refs = reference_data(settings)
     if payload.branch_id not in {r["branch_id"] for r in refs["branches"]}:
         raise HTTPException(422, "Chi nhánh không hợp lệ")
-    if payload.primary_shift:
-        shifts = {r["shift_id"]: r for r in refs["shifts"]}
-        shift = shifts.get(payload.primary_shift)
-        if not shift or shift.get("contract_type") != payload.contract_type:
-            raise HTTPException(422, "Ca làm không phù hợp loại hợp đồng")
+    if not check_shift or not payload.primary_shift:
+        return
+    shifts = {r["shift_id"]: r for r in refs["shifts"]}
+    shift = shifts.get(payload.primary_shift)
+    if not shift or shift.get("contract_type") not in (None, "", payload.contract_type):
+        raise HTTPException(422, "Ca làm không phù hợp loại hợp đồng")
 
 
 def employee_item(db, employee, face_service, include_pay=True):
@@ -103,7 +104,7 @@ def create_employee(db, payload, settings, user_id, key):
         if existing.create_digest != digest:
             raise HTTPException(409, "Khóa gửi lặp đã dùng cho nội dung khác")
         return existing
-    db.execute(insert(Counter).values(name="employee", value=0).on_conflict_do_nothing())
+    insert_if_missing(db, Counter, name="employee", value=0)
     sequence = db.scalar(update(Counter).where(Counter.name == "employee").values(value=Counter.value + 1).returning(Counter.value))
     employee = Employee(employee_id=f"NV{sequence:04d}", **body, create_key=scope, create_digest=digest)
     db.add(employee)

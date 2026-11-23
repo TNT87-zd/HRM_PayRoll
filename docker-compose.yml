@@ -2,7 +2,7 @@ services:
   hrm-app:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.local
     container_name: hrm-payroll
     restart: unless-stopped
     ports:
@@ -29,7 +29,7 @@ services:
   backup:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.local
     profiles: ["ops"]
     environment:
       HRM_DATA_DIR: /app/data

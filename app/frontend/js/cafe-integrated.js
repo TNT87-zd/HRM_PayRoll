@@ -3,7 +3,7 @@
   // Kiosk là thiết bị dùng chung tại cửa hàng: không gắn điều hướng sang module khác
   if (body.classList.contains('cafe-kiosk')) return;
 
-  const sections = ['people', 'schedule', 'attendance', 'leave', 'salary', 'notifications', 'audit'];
+  const sections = ['people', 'schedule', 'attendance', 'approvals', 'leave', 'salary', 'notifications', 'audit'];
   const topbar = document.querySelector('.cafe-enroll .studio-top, .cafe-portal .cafe-workspace > header');
   const toggleBtn = document.querySelector('.sidebar-toggle');
   const backdrop = document.querySelector('.sidebar-backdrop');
