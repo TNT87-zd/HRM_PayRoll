@@ -1,18 +1,23 @@
 """One login, one employee store, one attendance table; isolated test database."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import uuid
+import pytest
 from sqlalchemy import select, func
 from test_enrollment import env, profile, completed, picture
 from models import AttendanceRecord, AttendanceAssignment, Employee, User, UserEmployee
 from routers.auth import hash_password
 from hrm.core import VN
-from routers import kiosk
 
 def shift(client,eid,key='s1',start='2026-01-02T07:00:00+07:00',end='2026-01-02T15:00:00+07:00'):
     return client.put('/api/hrm/shifts',json=dict(shift_id=key,employee_id=eid,branch_id='CN01',start=start,end=end,approved_ot_minutes=60))
 
 def event(client,eid,kind,ts,key='s1'):
     return client.post('/api/hrm/events/manual',json=dict(employee_id=eid,shift_id=key,scan_type=kind,ts=ts,reason='HR đối chiếu sổ ca'))
+
+def luot_quet(client, kind):
+    files = [("files", ("q.jpg", picture(seed), "image/jpeg")) for seed in range(70, 73)]
+    return client.post("/api/kiosk/recognize", files=files,
+                       data=dict(device_id="CN01-TB01", scan_type=kind, lat=16.0471, lon=108.2208))
 
 def test_shared_profiles_payroll_and_lock(env):
     from hrm.core import load_policy
@@ -102,18 +107,12 @@ def test_shared_profiles_payroll_and_lock(env):
     assert client.get("/api/hrm/audit").json()
 
 
-def test_kiosk_to_timesheet_no_double_writes(env, monkeypatch):
+def test_kiosk_to_timesheet_no_double_writes(env, clock):
     app, client, *_ = env
     employee_id = profile(client).json()["employee_id"]
     completed(env, employee_id)
     scan_time = datetime(2026, 11, 10, 10, 0, tzinfo=VN)
-    class KioskTestClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            if tz is None:
-                return scan_time.replace(tzinfo=None)
-            return scan_time.astimezone(tz)
-    monkeypatch.setattr(kiosk, "datetime", KioskTestClock)
+    clock.set(scan_time)
     response = shift(
         client,
         employee_id,
@@ -141,6 +140,7 @@ def test_kiosk_to_timesheet_no_double_writes(env, monkeypatch):
     assert response.json()["recorded"] is False
 
     scan_time = scan_time.replace(hour=11)
+    clock.set(scan_time)
     data["scan_type"] = "OUT"
     response = client.post("/api/kiosk/recognize", files=files, data=data)
     assert response.status_code == 200, response.text
@@ -158,6 +158,36 @@ def test_kiosk_to_timesheet_no_double_writes(env, monkeypatch):
     assert client.post("/api/kiosk/recognize", files=files, data=data).status_code == 403
     client.post("/api/auth/logout")
     assert client.post("/api/kiosk/recognize", files=files, data=data).status_code == 401
+
+
+def test_kiosk_takes_gio_cham_cong_from_app_clock(env, clock):
+    _, client, *_ = env
+    employee_id = profile(client).json()["employee_id"]
+    completed(env, employee_id)
+    response = shift(client, employee_id, start="2026-11-10T07:00:00+07:00", end="2026-11-10T15:00:00+07:00")
+    assert response.status_code == 200, response.text
+
+    clock.set(datetime(2026, 11, 10, 7, 10, tzinfo=VN))
+    assert luot_quet(client, "IN").json()["recorded"] is True
+    clock.set(datetime(2026, 11, 10, 15, 0, tzinfo=VN))
+    assert luot_quet(client, "OUT").json()["recorded"] is True
+
+    row, = client.get("/api/hrm/attendance", params={"month": "2026-11"}).json()
+    assert {key: row[key] for key in ("check_in", "check_out", "late_minutes")} == {
+        "check_in": "2026-11-10T07:10:00+07:00",
+        "check_out": "2026-11-10T15:00:00+07:00",
+        "late_minutes": 10,
+    }
+
+
+@pytest.mark.parametrize("clock", [None])  # env then builds the app without a clock, as main.py does
+def test_app_without_clock_runs_on_real_time(env):
+    _, client, *_ = env
+    before = datetime.now(timezone.utc)
+    response = luot_quet(client, "IN")
+    after = datetime.now(timezone.utc)
+    assert response.status_code == 200, response.text
+    assert before <= datetime.fromisoformat(response.json()["timestamp"]) <= after
 
 
 def test_no_schedule_never_records_success(env):

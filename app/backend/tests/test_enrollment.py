@@ -52,7 +52,7 @@ class FakePose:
 
 
 @pytest.fixture
-def env(tmp_path):
+def env(tmp_path, clock):
     data = tmp_path / 'data'
     (data/'clean').mkdir(parents=True)
     (data/'raw').mkdir()
@@ -62,7 +62,7 @@ def env(tmp_path):
     (data/'clean/employees.csv').write_text('employee_id,full_name,branch_id,role,contract_type,primary_shift,hire_date,base_salary,hourly_rate\nNV0001,Nhân viên gốc,CN01,phuc_vu,FT,FT_AM,2026-01-01,8000000,\n', encoding="utf-8")
     settings = Settings(data_dir=data, storage_dir=tmp_path/'private')
     engine, pose = FakeEngine(), FakePose()
-    app = create_app(settings, engine, pose)
+    app = create_app(settings, engine, pose, clock=clock)
     @app.middleware('http')
     async def local_test_peer(request, call_next):
         request.scope['client'] = (request.headers.get('x-test-client-address', '127.0.0.1'), 12345)
@@ -284,7 +284,7 @@ def test_commit_database_failure_rolls_back_files_and_template(env):
     assert client.post(f'/api/employees/{employee}/face/sessions/{session["session_id"]}/commit').json()['ready']
 
 
-def test_preview_no_attendance_and_kiosk_deduplication(env,monkeypatch):
+def test_preview_no_attendance_and_kiosk_deduplication(env,clock,monkeypatch):
     app,client,*_=env
     from routers import analytics
     monkeypatch.setattr(analytics,'DATA',app.state.settings.data_dir/'clean')
@@ -296,18 +296,9 @@ def test_preview_no_attendance_and_kiosk_deduplication(env,monkeypatch):
     with app.state.session_factory() as db: assert db.scalar(select(func.count()).select_from(AttendanceRecord))==0
     from datetime import datetime
     from hrm.core import VN
-    from routers import kiosk
 
     scan_time = datetime(2026, 11, 10, 10, 0, tzinfo=VN)
-
-    class KioskTestClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            if tz is None:
-                return scan_time.replace(tzinfo=None)
-            return scan_time.astimezone(tz)
-
-    monkeypatch.setattr(kiosk, "datetime", KioskTestClock)
+    clock.set(scan_time)
 
     response = client.put("/api/hrm/shifts", json={
         "shift_id": "test-shift",

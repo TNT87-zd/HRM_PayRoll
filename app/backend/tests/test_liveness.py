@@ -1,5 +1,5 @@
 """Anti-spoofing / liveness unit and Kiosk integration tests (no camera required)."""
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 import sys
 import cv2
@@ -45,7 +45,7 @@ class FakeLivenessDetector:
 
 
 @pytest.fixture
-def liveness_env(tmp_path):
+def liveness_env(tmp_path, clock):
     data = tmp_path / "data"
     (data / "clean").mkdir(parents=True)
     (data / "raw").mkdir()
@@ -56,7 +56,7 @@ def liveness_env(tmp_path):
     settings = Settings(data_dir=data, storage_dir=tmp_path / "private", liveness_threshold=0.70)
     engine, pose = FakeEngine(), FakePose()
     liveness = FakeLivenessDetector(score=0.96)
-    app = create_app(settings, engine, pose, liveness_detector=liveness)
+    app = create_app(settings, engine, pose, liveness_detector=liveness, clock=clock)
 
     @app.middleware("http")
     async def local_test_peer(request, call_next):
@@ -87,7 +87,7 @@ def test_temporal_and_active_liveness_helpers():
     assert moved_ok and span1 >= 3.0
 
 
-def test_kiosk_blocks_spoof_and_static_replay_and_accepts_live(liveness_env):
+def test_kiosk_blocks_spoof_and_static_replay_and_accepts_live(liveness_env, clock):
     app, client, engine, pose, liveness = liveness_env
     health = client.get("/api/health").json()
     assert health["liveness_enabled"] is True
@@ -95,8 +95,9 @@ def test_kiosk_blocks_spoof_and_static_replay_and_accepts_live(liveness_env):
 
     emp_id = profile(client).json()["employee_id"]
     completed(liveness_env[:4], emp_id)
-    now = datetime.now(VN)
-    assert shift(client, emp_id, start=(now - timedelta(minutes=5)).isoformat(), end=(now + timedelta(hours=1)).isoformat()).status_code == 200
+    scan_time = datetime(2026, 11, 10, 10, 0, tzinfo=VN)
+    clock.set(scan_time)
+    assert shift(client, emp_id, start="2026-11-10T07:00:00+07:00", end="2026-11-10T15:00:00+07:00").status_code == 200
 
     # 1) Passive spoof score below threshold -> rejected without DB write
     liveness.score = 0.12
@@ -107,6 +108,7 @@ def test_kiosk_blocks_spoof_and_static_replay_and_accepts_live(liveness_env):
     assert res_spoof["recorded"] is False
     assert res_spoof["reason"] == "spoof"
     assert res_spoof["liveness_score"] == pytest.approx(0.12)
+    assert datetime.fromisoformat(res_spoof["timestamp"]) == scan_time
 
     # 2) Frozen/identical still-photo burst -> rejected even if passive score is high
     liveness.score = 0.96
@@ -115,6 +117,7 @@ def test_kiosk_blocks_spoof_and_static_replay_and_accepts_live(liveness_env):
     res_frozen = client.post("/api/kiosk/recognize", files=frozen_files, data=body).json()
     assert res_frozen["recorded"] is False
     assert res_frozen["reason"] == "spoof"
+    assert datetime.fromisoformat(res_frozen["timestamp"]) == scan_time
 
     # 3) Active challenge fails when head pose is completely static across frames
     pose.queue = [Pose(0, 0, 0), Pose(0, 0, 0), Pose(0, 0, 0)]
@@ -125,6 +128,7 @@ def test_kiosk_blocks_spoof_and_static_replay_and_accepts_live(liveness_env):
     ).json()
     assert res_static_pose["recorded"] is False
     assert res_static_pose["reason"] == "spoof"
+    assert datetime.fromisoformat(res_static_pose["timestamp"]) == scan_time
 
     with app.state.session_factory() as db:
         assert db.scalar(select(func.count()).select_from(AttendanceRecord)) == 0

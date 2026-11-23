@@ -2,9 +2,10 @@
 import hashlib
 import logging
 import threading
-from datetime import datetime, timezone
+from datetime import timezone
 import numpy as np
 from sqlalchemy import select
+from clock import Clock, system_clock
 from config import PROJECT_ROOT, Settings
 from cv.liveness import PassiveLivenessDetector
 from cv.matching import l2_normalize, match, validate_embeddings
@@ -18,8 +19,10 @@ EMPLOYEES_CSV = PROJECT_ROOT / "data/clean/employees.csv"
 
 class FaceService:
     def __init__(self, settings=None, session_factory=None, engine=None,
-                 liveness_detector=None, pose_estimator=None, auto_load_liveness=True):
+                 liveness_detector=None, pose_estimator=None, auto_load_liveness=True,
+                 clock: Clock = system_clock):
         self.settings, self.session_factory = settings or Settings(), session_factory
+        self.clock = clock
         self.engine = engine
         self.liveness_detector = liveness_detector
         self.pose_estimator = pose_estimator
@@ -139,7 +142,7 @@ class FaceService:
 
     def recognize(self, img_bgr, device_id="", lat=None, lon=None):
         result = dict(matched=False, employee_id=None, full_name=None, similarity=0.0, reason="", bbox=None,
-                      liveness_score=None, distance_m=None, timestamp=datetime.now(timezone.utc).isoformat(),
+                      liveness_score=None, distance_m=None, timestamp=self.clock().astimezone(timezone.utc).isoformat(),
                       gallery_version=self.gallery_version, recorded=False)
         if self.engine is None:
             result["reason"] = "engine_unavailable"

@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from clock import Clock, system_clock
 from config import PROJECT_ROOT, Settings
 from database import Base, open_database
 from repository import seed_employees
@@ -25,8 +26,10 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
 
-def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_detector=None):
+def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_detector=None,
+               clock: Clock | None = None):
     settings = settings or Settings()
+    clock = clock or system_clock
 
     @asynccontextmanager
     async def lifespan(application):
@@ -49,6 +52,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_de
             liveness_detector=liveness_detector,
             pose_estimator=estimator,
             auto_load_liveness=auto_load_liveness,
+            clock=clock,
         )
         application.state.face = face
         face.startup()
@@ -66,6 +70,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_de
 
     application = FastAPI(title="HRM Payroll API", lifespan=lifespan)
     application.state.settings = settings
+    application.state.clock = clock
     application.state.login_attempts = {}
 
     application.add_middleware(

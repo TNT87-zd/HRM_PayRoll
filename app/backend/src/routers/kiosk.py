@@ -1,6 +1,6 @@
 """A capture group produces at most one durable attendance event."""
 import csv
-from datetime import datetime, timezone
+from datetime import timezone
 from pathlib import Path
 import time
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -33,7 +33,7 @@ def recognize_group(face, images, device_id="", lat=None, lon=None, active_chall
                 "bbox": None,
                 "liveness_score": 0.0,
                 "distance_m": None,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": face.clock().astimezone(timezone.utc).isoformat(),
                 "gallery_version": face.gallery_version,
                 "recorded": False,
             }
@@ -60,7 +60,7 @@ def recognize_group(face, images, device_id="", lat=None, lon=None, active_chall
     }
 
 
-def record_attendance(db, face, result, device_id, scan_type, actor="kiosk"):
+def record_attendance(db, face, result, device_id, scan_type, actor="kiosk", *, clock):
     """Serialize duplicate checks and persist one canonical attendance record + assignment."""
     if not result["matched"]:
         return result
@@ -71,7 +71,7 @@ def record_attendance(db, face, result, device_id, scan_type, actor="kiosk"):
     with face.lock:
         try:
             begin_write(db)
-            now_dt = datetime.now(VN)
+            now_dt = clock().astimezone(VN)
             # Detect duplicates across all scheduled events, not just this request.
             previous = db.scalar(select(AttendanceRecord).where(
                 AttendanceRecord.employee_id==result['employee_id'],
@@ -140,7 +140,8 @@ async def recognize(
         raise HTTPException(503,"Model nhận diện chưa sẵn sàng; kiểm tra /api/health")
     images = await receive_recognition_images(upload_list, request.app.state.settings)
     result = await run_in_threadpool(recognize_group, face, images, device_id, lat, lon, active_challenge)
-    result = await run_in_threadpool(record_attendance, db, face, result, device_id, scan_type, account.username)
+    result = await run_in_threadpool(record_attendance, db, face, result, device_id, scan_type, account.username,
+                                     clock=request.app.state.clock)
     if result.get("recorded"):
         await manager.broadcast({
             "event": "attendance",
