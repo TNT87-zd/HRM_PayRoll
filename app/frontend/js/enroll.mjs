@@ -1,4 +1,4 @@
-import {POSES, LABELS, anglesFromMatrix, relativePose, classifyPose, faceQuality, bestPair} from './face-capture-core.mjs';
+import {POSES, LABELS, anglesFromMatrix, relativePose, classifyPose, faceQuality, bestPair, scaledDimensions} from './face-capture-core.mjs?v=20261119-2';
 
 const $ = id => document.getElementById(id);
 const state = {
@@ -11,6 +11,8 @@ const state = {
 };
 const captureCanvas = document.createElement('canvas');
 const captureContext = captureCanvas.getContext('2d', {willReadFrequently: true});
+const analysisCanvas = document.createElement('canvas');
+const analysisContext = analysisCanvas.getContext('2d');
 const messages = {
   no_face: 'Không thấy khuôn mặt. Đưa mặt vào khung.', multiple_faces: 'Chỉ một người đứng trong khung.',
   face_clipped: 'Đưa trọn khuôn mặt vào khung.', face_too_small: 'Đến gần camera hơn.',
@@ -61,15 +63,18 @@ function setButtons() {
 }
 
 function fillSelect(id, rows, key, text, placeholder) {
-  const select = $(id); select.replaceChildren(new Option(placeholder, ''));
+  const select = $(id);
+  if (!(select instanceof HTMLSelectElement)) {
+    throw new Error(`Không tìm thấy danh sách chọn #${id}. Tải lại trang hoặc kiểm tra HTML của trang đăng ký.`);
+  }
+  select.replaceChildren(new Option(placeholder, ''));
   for (const row of rows) select.add(new Option(text(row), row[key]));
 }
 
-function shifts(selected = '') {
-  if (!state.options) return;
-  fillSelect('primaryShift', state.options.shifts.filter(s => s.contract_type === $('contractType').value),
-    'shift_id', s => `${s.shift_name} · ${s.start_time}–${s.end_time}`, 'Chọn ca làm');
-  $('primaryShift').value = selected;
+function updateCompensationFields() {
+  const contractType = $('contractType').value;
+  $('salaryLabel').hidden = !contractType;
+  $('salary').required = Boolean(contractType);
   const label = $('salaryLabel');
   label.firstChild.textContent = $('contractType').value === 'FT' ? 'Lương tháng (VND)' : 'Lương giờ (VND)';
 }
@@ -136,13 +141,16 @@ async function selectEmployee(id) {
   state.employee = await api(`/api/employees/${encodeURIComponent(id)}`);
   const employee = state.employee;
   $('fullName').value = employee.full_name; $('branchId').value = employee.branch_id;
-  $('role').value = employee.role; $('contractType').value = employee.contract_type;
-  shifts(employee.primary_shift); $('hireDate').value = employee.hire_date;
+  $('role').value = employee.role; $('contractType').value = employee.contract_type || '';
+  $('contractTypeLabel').hidden = false; updateCompensationFields();
+  $('hireDate').value = employee.hire_date;
   $('salary').value = employee.contract_type === 'FT' ? employee.base_salary || '' : employee.hourly_rate || '';
   $('employmentStatus').value = employee.employment_status; $('employmentLabel').hidden = false;
   $('profileTitle').textContent = employee.full_name; $('profileBadge').textContent = employee.employee_id;
   $('profileBadge').className = 'tag ready'; $('saveProfile').textContent = 'Cập nhật hồ sơ';
-  $('profileHelp').textContent = `Đang chọn ${employee.employee_id}`;
+  $('profileHelp').textContent = employee.contract_type
+    ? `Đang chọn ${employee.employee_id}`
+    : `Đang chọn ${employee.employee_id}. Có thể bổ sung hợp đồng và lương sau.`;
   $('faceBadge').textContent = employee.face_status === 'legacy' ? 'Đã có FaceID cũ · có thể đăng ký lại' : employee.has_face ? 'FaceID sẵn sàng' : 'Chưa đăng ký khuôn mặt';
   $('stepFace').classList.add('active'); $('stepVerify').classList.toggle('active', employee.has_face);
   notice('profileMessage', ''); notice('faceMessage', ''); notice('verifyMessage', '');
@@ -154,9 +162,9 @@ async function newEmployee() {
   await resetCapture(); stopCamera(); state.employee = null;
   state.profileKey = crypto.randomUUID(); $('profileForm').reset();
   $('hireDate').value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  shifts(); $('employmentLabel').hidden = true;
+  $('contractTypeLabel').hidden = true; updateCompensationFields(); $('employmentLabel').hidden = true;
   $('profileTitle').textContent = 'Hồ sơ nhân viên mới'; $('profileBadge').textContent = 'Chưa lưu'; $('profileBadge').className = 'tag pending';
-  $('saveProfile').textContent = 'Lưu hồ sơ'; $('profileHelp').textContent = 'Hệ thống cấp mã nhân viên khi lưu.';
+  $('saveProfile').textContent = 'Lưu hồ sơ'; $('profileHelp').textContent = 'Hệ thống cấp mã nhân viên khi lưu. Hợp đồng và lương có thể bổ sung sau.';
   $('faceBadge').textContent = 'Lưu hồ sơ trước khi quét';
   $('stepFace').classList.remove('active'); $('stepVerify').classList.remove('active');
   for (const id of ['profileMessage', 'faceMessage', 'verifyMessage']) notice(id, '');
@@ -273,8 +281,13 @@ function grabCanvas() {
 }
 
 async function analyze() {
+  const dimensions = scaledDimensions(captureCanvas.width, captureCanvas.height);
+  if (analysisCanvas.width !== dimensions.width || analysisCanvas.height !== dimensions.height) {
+    analysisCanvas.width = dimensions.width; analysisCanvas.height = dimensions.height;
+  }
+  analysisContext.drawImage(captureCanvas, 0, 0, analysisCanvas.width, analysisCanvas.height);
   if (state.worker) {
-    const bitmap = await createImageBitmap(captureCanvas);
+    const bitmap = await createImageBitmap(analysisCanvas);
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         state.worker?.terminate(); state.worker = null; state.pending = null;
@@ -287,7 +300,7 @@ async function analyze() {
       state.worker.postMessage({type: 'frame', image: bitmap, timestamp: performance.now()}, [bitmap]);
     });
   }
-  const result = state.mainModel.detectForVideo(captureCanvas, performance.now());
+  const result = state.mainModel.detectForVideo(analysisCanvas, performance.now());
   if (result.faceLandmarks.length !== 1) return {count: result.faceLandmarks.length};
   const points = result.faceLandmarks[0], xs = points.map(p => p.x), ys = points.map(p => p.y);
   return {count: 1, angles: anglesFromMatrix(result.facialTransformationMatrixes[0].data),
@@ -419,7 +432,7 @@ $('verifyFace').addEventListener('click', async () => {
 
 $('cancelCapture').addEventListener('click', async () => { await resetCapture(); stopCamera(); notice('faceMessage', 'Đã hủy lượt quét. Hồ sơ và bộ khuôn mặt đang dùng được giữ.'); });
 $('newEmployee').addEventListener('click', () => newEmployee());
-$('contractType').addEventListener('change', () => { shifts(); $('salary').value = ''; });
+$('contractType').addEventListener('change', () => { updateCompensationFields(); $('salary').value = ''; });
 $('cameraSelect').addEventListener('change', () => { stopCamera(); state.baseline = null; if (state.session) resetCapture().then(() => notice('faceMessage', 'Đã đổi camera. Xác nhận đồng ý và bắt đầu lượt mới.')); });
 $('consent').addEventListener('change', async () => {
   if (!$('consent').checked && state.session && state.session.status !== 'committed') {

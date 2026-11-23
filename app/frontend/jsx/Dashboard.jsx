@@ -35,149 +35,69 @@ const Dashboard = () => {
     if (activeTab === 'attendance') window.dispatchEvent(new Event('attendance-view'));
   }, [activeTab]);
 
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 768px)').matches);
+  const [navCollapsed, setNavCollapsed] = useState(() => {
+    try { return localStorage.getItem('hrm_sidebar_collapsed') === '1'; } catch { return false; }
+  });
+  const [navSearch, setNavSearch] = useState('');
+  const navGroups = [
+    { title: 'Tổng quan', links: [
+      { label: 'Dashboard', href: '#tong-quan', icon: '▦', active: activeTab === 'overview' },
+      { label: 'Thống kê chuyên cần', href: '#chuyen-can', icon: '◷', active: activeTab === 'attendance' },
+    ] },
+    { title: 'Quản lý nhân sự', links: [
+      { label: 'Chấm công', href: '/portal.html#attendance', icon: '⏱' },
+      { label: 'Nhân sự', href: '/portal.html#people', icon: '♧' },
+      { label: 'Ca làm / Lịch làm việc', href: '/portal.html#schedule', icon: '▤' },
+      { label: 'Bảng lương', href: '/portal.html#salary', icon: '₫' },
+      { label: 'Đăng ký khuôn mặt', href: '/enroll.html', icon: '◎' },
+    ] },
+    { title: 'Khác', links: [
+      { label: 'Đơn nghỉ phép', href: '/portal.html#leave', icon: '✓' },
+      { label: 'Thông báo', href: '/portal.html#notifications', icon: '✉' },
+      { label: 'Nhật ký thao tác', href: '/portal.html#audit', icon: '≡' },
+      { label: 'Kiosk', href: '/kiosk.html', icon: '▣' },
+    ] },
+  ];
+  const toggleNavigation = () => {
+    if (isMobile) setDrawerOpen(open => !open);
+    else setNavCollapsed(collapsed => {
+      try { localStorage.setItem('hrm_sidebar_collapsed', collapsed ? '0' : '1'); } catch {}
+      return !collapsed;
+    });
+  };
+  useEffect(() => {
+    const onKeyDown = event => { if (event.key === 'Escape') setDrawerOpen(false); };
+    const onResize = () => {
+      const mobile = window.matchMedia('(max-width: 768px)').matches;
+      setIsMobile(mobile);
+      if (!mobile) setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('resize', onResize); };
+  }, []);
+
   return (
-    <div className="flex min-h-screen bg-[#FDFBF7] font-sans text-gray-800">
-      {/* SIDEBAR TỐI MÀU BÊN TRÁI */}
-      <aside className="w-64 bg-[#1E1611] text-gray-300 flex flex-col justify-between p-4 shrink-0">
-        <div>
-          {/* Logo & Header Sidebar */}
-          <div className="flex items-center gap-3 px-2 py-3 border-b border-gray-800 mb-4">
-            <div className="w-10 h-10 bg-[#D9962B] rounded-xl flex items-center justify-center text-white text-xl font-bold shadow-md">
-              ☕
-            </div>
-            <div>
-              <h1 className="text-white font-bold text-sm tracking-wide">Cà Phê 5TN</h1>
-              <p className="text-[11px] text-gray-400">HỆ THỐNG QUẢN TRỊ & BẢNG LƯƠNG</p>
-              <span className="text-[9px] bg-gray-800 text-amber-400 px-1.5 py-0.5 rounded mt-1 inline-block font-mono">v4.2 PRO</span>
-            </div>
-          </div>
-
-          {/* Navigation Menu */}
-          <nav className="space-y-6 text-xs">
-            <div>
-              <div className="px-3 text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2">Vận hành chi nhánh</div>
-              <ul className="space-y-1">
-                <li>
-                  <a href="#tong-quan" className={`flex items-center gap-3 px-3 py-2.5 rounded-lg ${activeTab === 'overview' ? 'bg-[#33261D] text-white font-semibold' : 'hover:bg-[#2A1F17] hover:text-white transition'}`}>
-                    <span className="text-base">📊</span> Tổng quan
-                  </a>
-                </li>
-                <li>
-                  <a href="#chuyen-can" className={`flex items-center gap-3 px-3 py-2.5 rounded-lg ${activeTab === 'attendance' ? 'bg-[#33261D] text-white font-semibold' : 'hover:bg-[#2A1F17] hover:text-white transition'}`}>
-                    <span className="text-base">🗓</span> Thống kê chuyên cần
-                  </a>
-                </li>
-                <li>
-                  <a href="/kiosk.html" className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#2A1F17] hover:text-white transition">
-                    <span className="text-base">📸</span> Điểm danh Kiosk
-                  </a>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <div className="px-3 text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2">Chấm công & Tài chính</div>
-              <ul className="space-y-1">
-                <li>
-                  <a href="/enroll.html" className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#2A1F17] hover:text-white transition">
-                    <span className="text-base">👤</span> Đăng ký Khuôn mặt
-                  </a>
-                </li>
-                <li>
-                  <a href="/portal.html#schedule" className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#2A1F17] hover:text-white transition">
-                    <span className="text-base">📅</span> Lịch làm việc & Ca
-                  </a>
-                </li>
-                <li>
-                  <a href="/portal.html#attendance" className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#2A1F17] hover:text-white transition">
-                    <span className="text-base">⏱</span> Bảng chấm công
-                  </a>
-                </li>
-                <li>
-                  <a href="/portal.html#leave" className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#2A1F17] hover:text-white transition justify-between">
-                    <div className="flex items-center gap-3">
-                      <span className="text-base">📝</span> Phê duyệt
-                    </div>
-                    <span className="bg-amber-600 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full">12</span>
-                  </a>
-                </li>
-                <li>
-                  <a href="/portal.html#salary" className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#2A1F17] hover:text-white transition">
-                    <span className="text-base">💵</span> Tính lương
-                  </a>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <div className="px-3 text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-2">Hệ thống</div>
-              <ul className="space-y-1">
-                <li>
-                  <a href="/portal.html#people" className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#2A1F17] hover:text-white transition">
-                    <span className="text-base">👥</span> Nhân sự
-                  </a>
-                </li>
-                <li>
-                  <a href="/portal.html#audit" className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-[#2A1F17] hover:text-white transition">
-                    <span className="text-base">📋</span> Nhật ký hệ thống
-                  </a>
-                </li>
-              </ul>
-            </div>
-          </nav>
-        </div>
-
-        {/* Footer Sidebar Button */}
-        <div className="pt-4 border-t border-gray-800">
-          <div className="bg-[#2A1F17] p-3 rounded-xl border border-gray-800 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-              <span className="text-[11px] font-medium text-gray-300">Đồng bộ POS/Kiosk</span>
-            </div>
-            <span className="text-[10px] text-gray-500 font-mono">Live</span>
-          </div>
-        </div>
+    <div className={`hrm-shell${navCollapsed ? ' is-collapsed' : ''}${drawerOpen ? ' is-drawer-open' : ''}`}>
+      <a className="hrm-skip" href="#dashboard-content">Bỏ qua điều hướng</a>
+      <aside className="hrm-sidebar" id="adminSidebar" aria-label="Điều hướng quản trị">
+        <a className="hrm-brand" href="/admin.html" aria-label="HRM · Về tổng quan"><span className="hrm-brand-mark" aria-hidden="true">H</span><span className="hrm-brand-copy"><strong>HRM 5TN</strong><small>Nhân sự & chấm công</small></span></a>
+        <nav className="hrm-nav" aria-label="Chức năng">
+          {navGroups.map(group => {
+            const links = group.links.filter(link => link.label.toLocaleLowerCase('vi').includes(navSearch.toLocaleLowerCase('vi')));
+            return links.length ? <div className="hrm-nav-group" key={group.title}><p className="hrm-nav-heading">{group.title}</p>{links.map(link => <a key={link.href} href={link.href} title={link.label} aria-current={link.active ? 'page' : undefined} onClick={() => setDrawerOpen(false)}><span className="hrm-nav-icon" aria-hidden="true">{link.icon}</span><span className="hrm-nav-text">{link.label}</span></a>)}</div> : null;
+          })}
+          {navSearch && !navGroups.some(group => group.links.some(link => link.label.toLocaleLowerCase('vi').includes(navSearch.toLocaleLowerCase('vi')))) && <p className="hrm-nav-empty">Không tìm thấy chức năng.</p>}
+        </nav>
+        <div className="hrm-sidebar-foot">Hệ thống quản lý nhân sự</div>
       </aside>
-
-      {/* NỘI DUNG CHÍNH (MAIN CONTENT) */}
-      <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
-        {/* HEADER TOP BAR */}
-        <header className="bg-white border-b border-gray-200 px-8 py-3 flex items-center justify-between sticky top-0 z-10">
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2 bg-gray-100 px-3 py-1.5 rounded-lg border border-gray-200 text-xs">
-              <span className="text-gray-400">Chi nhánh:</span>
-              <select className="bg-transparent font-bold text-gray-700 outline-none cursor-pointer">
-                <option value="CN01">Chi nhánh Hải Châu</option>
-                <option value="CN02">Chi nhánh Sơn Trà</option>
-                <option value="CN03">Chi nhánh Hòa Khánh</option>
-              </select>
-            </div>
-            <div className="relative">
-              <input
-                type="text"
-                placeholder="Tìm kiếm barista, mã nhân viên, ca làm..."
-                className="w-72 bg-gray-50 border border-gray-200 rounded-lg pl-8 pr-3 py-1.5 text-xs focus:bg-white focus:outline-none focus:ring-1 focus:ring-amber-500"
-              />
-              <span className="absolute left-2.5 top-2 text-xs text-gray-400">🔍</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs px-3 py-1.5 rounded-full font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-              Kiosk Sync Live (18/18)
-            </span>
-            <div className="h-4 w-px bg-gray-200"></div>
-            <div className="flex items-center gap-3 text-xs">
-              <div className="w-8 h-8 rounded-full bg-amber-600 text-white font-bold flex items-center justify-center text-xs">
-                TH
-              </div>
-              <div>
-                <div className="font-bold text-gray-800 leading-tight">Trương Nhật Trường</div>
-                <div className="text-[10px] text-gray-400">HR Ops Director</div>
-              </div>
-            </div>
-          </div>
+      <button className="hrm-backdrop" type="button" aria-label="Đóng điều hướng" tabIndex={drawerOpen ? 0 : -1} onClick={() => setDrawerOpen(false)} />
+      <main className="hrm-main" id="dashboard-content">
+        <header className="hrm-topbar">
+          <div className="hrm-topbar-leading"><button className="hrm-menu-button" type="button" aria-label="Đóng hoặc mở thanh điều hướng" aria-controls="adminSidebar" aria-expanded={isMobile ? drawerOpen : !navCollapsed} onClick={toggleNavigation}>☰</button><strong>{activeTab === 'attendance' ? 'Thống kê chuyên cần' : 'Tổng quan'}</strong></div>
+          <div className="hrm-topbar-actions"><label className="hrm-search"><span className="hrm-visually-hidden">Tìm chức năng</span><span aria-hidden="true">⌕</span><input type="search" value={navSearch} onChange={event => setNavSearch(event.target.value)} placeholder="Tìm chức năng..." /></label><a className="hrm-icon-link" href="/portal.html#notifications" aria-label="Thông báo" title="Thông báo">✉</a><a className="hrm-account" href="/portal.html" aria-label="Mở cổng tài khoản"><span className="hrm-account-avatar" aria-hidden="true">TK</span><span>Tài khoản</span></a></div>
         </header>
         <div className={activeTab === 'attendance' ? 'hidden' : 'contents'}>
         <div className="mx-6 mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">

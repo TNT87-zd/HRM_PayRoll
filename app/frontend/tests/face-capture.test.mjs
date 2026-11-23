@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {anglesFromMatrix, classifyPose, bestPair, diverse} from '../js/face-capture-core.mjs';
+import {anglesFromMatrix, classifyPose, bestPair, diverse, scaledDimensions} from '../js/face-capture-core.mjs';
 
 const candidate = (score, time, value, yaw = 0) => ({score, captured_at: time, fingerprint: [value, value],
   absolute: {yaw, pitch: 0, roll: 0}, angles: {yaw, pitch: 0, roll: 0}, sample_id: `${time}-${value}`});
+
+test('analysis dimensions cap resolution without changing aspect ratio or upscaling', () => {
+  assert.deepEqual(scaledDimensions(1280, 720), {width: 640, height: 360});
+  assert.deepEqual(scaledDimensions(480, 640), {width: 480, height: 640});
+});
 
 test('directions and limits match server rules', () => {
   assert.equal(classifyPose({yaw:22,pitch:0,roll:0}), 'left');

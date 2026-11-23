@@ -24,6 +24,7 @@ class Settings:
     liveness_threshold: float = field(default_factory=lambda: float(os.getenv("HRM_LIVENESS_THRESHOLD", LIVENESS_THRESHOLD)))
     liveness_min_temporal_diff: float = field(default_factory=lambda: float(os.getenv("HRM_LIVENESS_MIN_TEMPORAL_DIFF", LIVENESS_MIN_TEMPORAL_DIFF)))
     active_liveness_required: bool = field(default_factory=lambda: os.getenv("HRM_ACTIVE_LIVENESS_REQUIRED", "0") == "1")
+    demo_mode: bool = field(default_factory=lambda: os.getenv("HRM_DEMO_MODE", "0") == "1")
     ml_models_dir: Path = field(default_factory=lambda: Path(os.getenv("HRM_ML_MODELS_DIR", PROJECT_ROOT / "models/ml")))
     threshold: float = field(default_factory=lambda: float(os.getenv("HRM_FACE_THRESHOLD", FACE_THRESHOLD)))
     min_margin: float = field(default_factory=lambda: float(os.getenv("HRM_FACE_MIN_MARGIN", FACE_MIN_MARGIN)))

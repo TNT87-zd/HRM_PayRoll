@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Red Broadcast Design System — Foundation & Tokens (css/theme.css)
+   HRM Design System — Foundation & Tokens (css/theme.css)
    Single source of truth for colors, typography, spacing (8px scale),
    border-radius, elevation (Level 0–3), z-index, motion, and dark mode.
    ========================================================================== */
@@ -10,32 +10,32 @@
   --nav-mode: rail;
 
   /* 1. Brand & Core Colors */
-  --color-primary: #FF0000;
-  --color-primary-hover: #CC0000;
-  --color-secondary: #065FD4;
-  --color-neutral: #606060;
+  --color-primary: #155E75;
+  --color-primary-hover: #104B60;
+  --color-secondary: #155E75;
+  --color-neutral: #526474;
 
   /* 2. Surfaces & Backgrounds (Light Mode Default) */
-  --color-bg: #FFFFFF;
-  --color-surface: #F2F2F2;
-  --color-surface-hover: #E5E5E5;
+  --color-bg: #F5F7FA;
+  --color-surface: #EAF0F4;
+  --color-surface-hover: #DDE8EE;
   --color-surface-elevated: #FFFFFF;
-  --color-backdrop: rgba(0, 0, 0, 0.6);
+  --color-backdrop: rgba(13, 31, 44, 0.65);
 
   /* 3. Text & Borders */
-  --color-text-primary: #0F0F0F;
-  --color-text-secondary: #606060;
+  --color-text-primary: #172B3A;
+  --color-text-secondary: #526474;
   --color-text-inverse: #FFFFFF;
-  --color-border: #E5E5E5;
+  --color-border: #CDD9E1;
+  --color-border-strong: #8194A3;
+  --color-disabled: #718390;
 
   /* 4. Primary Action Button */
-  --btn-primary-bg: #0F0F0F;
-  --btn-primary-bg-hover: #272727;
+  --btn-primary-bg: #155E75;
+  --btn-primary-bg-hover: #104B60;
   --btn-primary-text: #FFFFFF;
 
-  /* 5. Semantic non-text / icon / border tokens (WCAG 1.4.11 >= 3:1
-     on their supported surfaces). Do not use the original brand hues
-     #2BA640, #FB8C00, or #FF0000 for these roles. */
+  /* 5. Semantic icon and border tokens for status cues. */
   --color-success-icon: #1E7E34;
   --color-warning-icon: #C25E00;
   --color-error-icon: #D90000;
@@ -51,8 +51,10 @@
   --color-warning-bg: #FEF3E2;
   --color-error-bg: #FDECEA;
   --color-info-bg: #E8F0FE;
+  --color-neutral-bg: #EAF0F4;
+  --color-neutral-text: #465D6C;
 
-  /* 9. Neutral Heatmap Scale (No Red on Attendance Heatmap) */
+  /* 9. Neutral heatmap scale */
   --hm-empty: #F2F2F2;
   --hm-level-0: #E5E5E5;
   --hm-level-1: #BDBDBD;
@@ -127,6 +129,7 @@
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-xl: 20px;
   --radius-pill: 9999px;
 
   /* 14. Elevation (Level 0–3) */
@@ -147,6 +150,7 @@
   --z-dropdown: 300;
   --z-modal: 400;
   --z-tooltip: 500;
+  --z-toast: 600;
 
   /* Legacy Variable Bridges */
   --bg: var(--color-bg);
@@ -174,22 +178,26 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --color-bg: #0F0F0F;
-    --color-surface: #272727;
-    --color-surface-hover: #3F3F3F;
-    --color-surface-elevated: #1F1F1F;
+    --color-bg: #0D1720;
+    --color-surface: #1D2D39;
+    --color-surface-hover: #29404E;
+    --color-surface-elevated: #172733;
     --color-backdrop: rgba(0, 0, 0, 0.75);
 
-    --color-text-primary: #F1F1F1;
-    --color-text-secondary: #AAAAAA;
-    --color-text-inverse: #0F0F0F;
-    --color-neutral: #AAAAAA;
-    --color-secondary: #3EA6FF;
-    --color-border: rgba(255, 255, 255, 0.1);
+    --color-text-primary: #F2F7FA;
+    --color-text-secondary: #B3C5CF;
+    --color-text-inverse: #0D1720;
+    --color-neutral: #B3C5CF;
+    --color-secondary: #73D2E7;
+    --color-border: #3B5260;
+    --color-border-strong: #79909C;
+    --color-disabled: #A4BAC5;
+    --color-primary: #73D2E7;
+    --color-primary-hover: #9DE5F2;
 
-    --btn-primary-bg: #F1F1F1;
-    --btn-primary-bg-hover: #D9D9D9;
-    --btn-primary-text: #0F0F0F;
+    --btn-primary-bg: #73D2E7;
+    --btn-primary-bg-hover: #9DE5F2;
+    --btn-primary-text: #0D1720;
 
     --color-success-icon: #4CAF50;
     --color-warning-icon: #FFA726;
@@ -198,12 +206,14 @@
     --color-success-text: #6DD58C;
     --color-warning-text: #FFB74D;
     --color-error-text: #FF8983;
-    --color-info-text: #3EA6FF;
+    --color-info-text: #73D2E7;
 
     --color-success-bg: rgba(43, 166, 64, 0.18);
     --color-warning-bg: rgba(251, 140, 0, 0.18);
     --color-error-bg: rgba(255, 0, 0, 0.18);
-    --color-info-bg: rgba(62, 166, 255, 0.18);
+    --color-info-bg: #173744;
+    --color-neutral-bg: #263945;
+    --color-neutral-text: #D1DFE5;
 
     --hm-empty: #1F1F1F;
     --hm-level-0: #2E2E2E;
@@ -216,7 +226,7 @@
     --elevation-1: none;
     --elevation-2: none;
     --elevation-3: none;
-    --elevation-border: 1px solid rgba(255, 255, 255, 0.05);
+    --elevation-border: 1px solid var(--color-border);
 
     --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-secondary);
   }
@@ -225,22 +235,26 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --color-bg: #0F0F0F;
-  --color-surface: #272727;
-  --color-surface-hover: #3F3F3F;
-  --color-surface-elevated: #1F1F1F;
+  --color-bg: #0D1720;
+  --color-surface: #1D2D39;
+  --color-surface-hover: #29404E;
+  --color-surface-elevated: #172733;
   --color-backdrop: rgba(0, 0, 0, 0.75);
 
-  --color-text-primary: #F1F1F1;
-  --color-text-secondary: #AAAAAA;
-  --color-text-inverse: #0F0F0F;
-  --color-neutral: #AAAAAA;
-  --color-secondary: #3EA6FF;
-  --color-border: rgba(255, 255, 255, 0.1);
+  --color-text-primary: #F2F7FA;
+  --color-text-secondary: #B3C5CF;
+  --color-text-inverse: #0D1720;
+  --color-neutral: #B3C5CF;
+  --color-secondary: #73D2E7;
+  --color-border: #3B5260;
+    --color-border-strong: #79909C;
+    --color-disabled: #A4BAC5;
+    --color-primary: #73D2E7;
+    --color-primary-hover: #9DE5F2;
 
-  --btn-primary-bg: #F1F1F1;
-  --btn-primary-bg-hover: #D9D9D9;
-  --btn-primary-text: #0F0F0F;
+  --btn-primary-bg: #73D2E7;
+  --btn-primary-bg-hover: #9DE5F2;
+  --btn-primary-text: #0D1720;
 
   --color-success-icon: #4CAF50;
   --color-warning-icon: #FFA726;
@@ -249,12 +263,14 @@
   --color-success-text: #6DD58C;
   --color-warning-text: #FFB74D;
   --color-error-text: #FF8983;
-  --color-info-text: #3EA6FF;
+  --color-info-text: #73D2E7;
 
   --color-success-bg: rgba(43, 166, 64, 0.18);
   --color-warning-bg: rgba(251, 140, 0, 0.18);
   --color-error-bg: rgba(255, 0, 0, 0.18);
-  --color-info-bg: rgba(62, 166, 255, 0.18);
+  --color-info-bg: #173744;
+    --color-neutral-bg: #263945;
+    --color-neutral-text: #D1DFE5;
 
   --hm-empty: #1F1F1F;
   --hm-level-0: #2E2E2E;
@@ -267,7 +283,7 @@
   --elevation-1: none;
   --elevation-2: none;
   --elevation-3: none;
-  --elevation-border: 1px solid rgba(255, 255, 255, 0.05);
+  --elevation-border: 1px solid var(--color-border);
 
   --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-secondary);
 }

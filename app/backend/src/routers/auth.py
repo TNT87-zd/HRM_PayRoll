@@ -13,6 +13,7 @@ from schemas import Credentials
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 COOKIE = "hrm_session"
+DEMO_USERNAME = "__hrm_local_demo__"
 
 
 def client_address(request):
@@ -41,6 +42,25 @@ def verify_password(password, encoded):
         return False
 
 
+def ensure_demo_user(db):
+    user = db.scalar(select(User).where(User.username == DEMO_USERNAME))
+    if user is None:
+        user = User(username=DEMO_USERNAME, password_hash=hash_password(secrets.token_urlsafe(48)),
+                    role="manager")
+        db.add(user)
+        db.commit()
+    elif not user.enabled or user.role != "manager":
+        raise RuntimeError(f"Reserved demo account {DEMO_USERNAME!r} must be an enabled manager")
+    return user
+
+
+def disable_demo_user(db):
+    user = db.scalar(select(User).where(User.username == DEMO_USERNAME))
+    if user is not None and user.enabled:
+        user.enabled = False
+        db.commit()
+
+
 def same_origin(request: Request):
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         origin = request.headers.get("origin")
@@ -50,6 +70,11 @@ def same_origin(request: Request):
 
 def require_user(request: Request, db=Depends(get_db)):
     same_origin(request)
+    if request.app.state.settings.demo_mode and local_setup_allowed(request):
+        user = db.scalar(select(User).where(User.username == DEMO_USERNAME))
+        if user is None or not user.enabled or user.role != "manager":
+            raise HTTPException(503, "Tài khoản demo chưa được khởi tạo đúng cách")
+        return user
     token = request.cookies.get(COOKIE, "")
     login = db.get(LoginSession, hashlib.sha256(token.encode()).hexdigest()) if token else None
     user = db.get(User, login.user_id) if login and login.expires_at > time.time() else None
@@ -76,7 +101,7 @@ def set_login(request, response, db, user):
 
 @router.get("/status")
 def status(request: Request, db=Depends(get_db)):
-    return {"setup_required": db.scalar(select(User.id).limit(1)) is None,
+    return {"setup_required": db.scalar(select(User.id).where(User.username != DEMO_USERNAME).limit(1)) is None,
             "local_setup_allowed": local_setup_allowed(request)}
 
 
@@ -87,7 +112,7 @@ def setup(payload: Credentials, request: Request, response: Response, db=Depends
         raise HTTPException(403, "Thiết lập tài khoản đầu tiên từ localhost")
     db.execute(insert(Counter).values(name="auth_setup", value=0).on_conflict_do_nothing())
     db.execute(update(Counter).where(Counter.name == "auth_setup").values(value=Counter.value + 1))
-    if db.scalar(select(User.id).limit(1)) is not None:
+    if db.scalar(select(User.id).where(User.username != DEMO_USERNAME).limit(1)) is not None:
         db.rollback()
         raise HTTPException(409, "Tài khoản quản trị đã được thiết lập")
     user = User(username=payload.username, password_hash=hash_password(payload.password), role="manager")

@@ -21,4 +21,11 @@
 /* Right-hand profile, verification and help stack. */
 .cafe-enroll .enrollment-rail{grid-column:2;grid-row:3;display:flex;flex-direction:column;gap:20px;min-width:0}.cafe-enroll .enrollment-rail>.panel{width:100%;margin:0}.cafe-enroll .camera{aspect-ratio:16/11}.history-card{flex:initial;min-height:360px}.cafe-kiosk .studio-viewfinder{max-height:500px;aspect-ratio:16/11}
 @media(max-width:1150px){.cafe-enroll .enrollment-rail{grid-column:1;grid-row:3}.cafe-enroll #facePanel{grid-row:4}.cafe-enroll .enrollment-rail #verifyPanel{order:2}.cafe-enroll .enrollment-rail .studio-help{order:3}}
+.cafe-enroll .enrollment-rail{display:contents}
+.cafe-kiosk .studio-viewfinder video{transform:scaleX(-1)}
+.cafe-enroll #studioProfile{grid-column:1/-1;grid-row:3}
+.cafe-enroll #facePanel{grid-column:1/-1;grid-row:4}
+.cafe-enroll #verifyPanel{grid-column:1/-1;grid-row:5}
+.cafe-enroll .studio-help{grid-column:1/-1;grid-row:6}
+@media(max-width:1150px){.cafe-enroll #studioProfile{grid-column:1;grid-row:3}.cafe-enroll #facePanel{grid-column:1;grid-row:4}.cafe-enroll #verifyPanel{grid-column:1;grid-row:5}.cafe-enroll .studio-help{grid-column:1;grid-row:6}}
 @media(max-width:600px){.cafe-kiosk .studio-viewfinder{aspect-ratio:4/3}.cafe-enroll .camera{aspect-ratio:4/3}}

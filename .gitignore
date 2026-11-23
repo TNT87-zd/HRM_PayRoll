@@ -1,25 +1,19 @@
-.DS_Store
-.venv/
-__pycache__/
-*.py[cod]
-data/private/
-data/face/
-app/frontend/vendor/mediapipe/
-*.sqlite3*
-hrm.db*
-.pytest_cache/
-models/
-
-models/
-models/
-data/live/
-*.onnx
-
 # Python
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# OS and local runtime data
+.DS_Store
+data/private/
+data/face/
+data/live/
+app/frontend/vendor/mediapipe/
+models/
+*.sqlite3*
+hrm.db*
+*.onnx
 
 # Local backups
 /backups/
@@ -28,12 +22,8 @@ __pycache__/
 *.backup_*
 
 # Runtime database, attendance imports and reports
-/data/private/
 /data/attendance/
 /data/reports/
-*.sqlite3
-*.sqlite3-wal
-*.sqlite3-shm
 *.db-wal
 *.db-shm
 

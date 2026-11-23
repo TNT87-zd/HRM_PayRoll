@@ -16,7 +16,7 @@
              box-shadow: 0 0 14px #38bdf8; animation: scan 2.5s linear infinite; pointer-events: none; }
   </style>
 <link href="/css/cafe-integrated.css?v=20261106" rel="stylesheet"/>
-<link href="/css/capture-studio.css?v=20261107-1" rel="stylesheet"/><script defer="True" src="/js/capture-studio.js?v=20261107-1"></script><link rel="stylesheet" href="/css/smart-attendance.css">
+<link href="/css/capture-studio.css?v=20261119-1" rel="stylesheet"/><script defer="True" src="/js/capture-studio.js?v=20261107-1"></script><link rel="stylesheet" href="/css/smart-attendance.css">
 </head>
 <body class="cafe-app cafe-kiosk" data-shell="none"><div class="cafe-workspace"><header class="studio-heading"><div><p class="studio-eyebrow">ĐIỂM DANH TẠI CỬA HÀNG</p><h1>Kiosk chấm công khuôn mặt</h1><p><span id="device"></span> <span class="studio-dot">•</span> Vào ca / Ra ca</p></div><div class="studio-clock"><strong id="clock">--:--:--</strong><span id="today"></span></div></header>
 <section class="kiosk-session" aria-label="Phiên vận hành"><div class="studio-row"><strong id="sessionState" role="status">Đang kiểm tra phiên đăng nhập…</strong><button id="sessionRetry" type="button">Kiểm tra lại phiên</button></div><form id="kioskLogin" hidden><p>Đăng nhập bằng tài khoản quản lý, HR hoặc vận hành Kiosk để bắt đầu quét.</p><div class="session-fields"><label>Tài khoản<input name="username" autocomplete="username" required></label><label>Mật khẩu<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Đăng nhập và bắt đầu quét</button></div><p id="sessionError" role="alert"></p></form></section><div class="kiosk-layout"><div class="kiosk-main"><section class="studio-card camera-card"><div class="studio-row"><h2>◎ Camera nhận diện</h2><span class="studio-chip" id="cameraState">Chờ camera</span></div><p class="studio-muted">Một người trong khung hình · Nhìn thẳng và giữ yên</p><div class="studio-viewfinder"><video autoplay="" id="cam" muted="" playsinline=""></video><canvas id="overlay"></canvas><div class="laser"></div><div id="cameraPlaceholder">Cho phép truy cập camera để bắt đầu chấm công</div><div aria-hidden="true" class="camera-corners"></div><div class="camera-caption-static">Đưa trọn khuôn mặt vào khung hình</div></div>
@@ -120,7 +120,8 @@ function drawBox(b, color, label) {
   cv.width = cw; cv.height = ch;
   if (!b) return;
   const s = Math.min(cw / fw, ch / fh), ox = (cw - fw * s) / 2, oy = (ch - fh * s) / 2;
-  const x = ox + b[0] * s, y = oy + b[1] * s, w = (b[2] - b[0]) * s, h = (b[3] - b[1]) * s;
+  // The preview is mirrored for the person at the kiosk; recognition uses the original frame.
+  const x = cw - ox - b[2] * s, y = oy + b[1] * s, w = (b[2] - b[0]) * s, h = (b[3] - b[1]) * s;
   ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.strokeRect(x, y, w, h);
   ctx.font = 'bold 20px sans-serif';
   const tw = ctx.measureText(label).width + 16, ty = Math.max(y - 32, 0);

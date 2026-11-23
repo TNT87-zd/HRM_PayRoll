@@ -1,5 +1,6 @@
 @echo off
 cd /d "%~dp0"
+if not defined HRM_DEMO_MODE set HRM_DEMO_MODE=1
 if not exist ".venv\Scripts\python.exe" (
   echo Chua co .venv. Xem README_HOAN_THIEN.md de cai dat.
   pause

@@ -10,8 +10,8 @@ class EmployeeCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     branch_id: str = Field(min_length=1, max_length=32)
     role: str
-    contract_type: Literal["FT", "PT"]
-    primary_shift: str = Field(min_length=1, max_length=32)
+    contract_type: Literal["FT", "PT", ""] = ""
+    primary_shift: str = Field(default="", max_length=32)
     hire_date: date
     base_salary: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     hourly_rate: float | None = Field(default=None, gt=0, allow_inf_nan=False)
@@ -25,6 +25,8 @@ class EmployeeCreate(BaseModel):
 
     @model_validator(mode="after")
     def valid_pay(self):
+        if self.contract_type == "" and (self.base_salary is not None or self.hourly_rate is not None):
+            raise ValueError("Chưa có hợp đồng thì không nhập lương")
         if self.contract_type == "FT" and (self.base_salary is None or self.hourly_rate is not None):
             raise ValueError("FT cần lương tháng; bỏ trống lương giờ")
         if self.contract_type == "PT" and (self.hourly_rate is None or self.base_salary is not None):
@@ -37,7 +39,7 @@ class EmployeePatch(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     branch_id: str | None = None
     role: str | None = None
-    contract_type: Literal["FT", "PT"] | None = None
+    contract_type: Literal["FT", "PT", ""] | None = None
     primary_shift: str | None = None
     hire_date: date | None = None
     base_salary: float | None = Field(default=None, gt=0, allow_inf_nan=False)

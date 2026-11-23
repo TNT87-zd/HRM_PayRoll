@@ -21,7 +21,7 @@ from cv.head_pose import Pose, angles_from_matrix, classify_pose
 from cv.types import DetectedFace, FaceQualityReport
 from main import create_app
 from models import AttendanceRecord, Employee, EnrollmentSession, FaceSample, FaceTemplate, User
-from routers.auth import hash_password
+from routers.auth import DEMO_USERNAME, disable_demo_user, ensure_demo_user, hash_password
 from services.face_service import FaceService
 
 
@@ -65,7 +65,7 @@ def env(tmp_path):
     app = create_app(settings, engine, pose)
     @app.middleware('http')
     async def local_test_peer(request, call_next):
-        request.scope['client'] = ('127.0.0.1', 12345)
+        request.scope['client'] = (request.headers.get('x-test-client-address', '127.0.0.1'), 12345)
         return await call_next(request)
     with TestClient(app, base_url='http://127.0.0.1') as client:
         response = client.post('/api/auth/setup', json={'username':'manager','password':'test-enrollment-password'})
@@ -123,15 +123,51 @@ def test_profile_auth_and_reference_validation(env):
     assert client.get('/api/employees/NV9999').status_code == 404
     assert profile(client, branch_id='UNKNOWN').status_code == 422
     assert profile(client, primary_shift='PT_AM').status_code == 422
+    body = dict(full_name='Nguyễn Văn A', branch_id='CN01', role='phuc_vu',
+                hire_date='2026-11-03')
+    response = client.post('/api/employees', json=body, headers={'Idempotency-Key':str(uuid.uuid4())})
+    assert response.status_code == 201
+    assert response.json()['contract_type'] == ''
+    assert response.json()['primary_shift'] == ''
+    assert response.json()['base_salary'] is None
+    employee_id = response.json()['employee_id']
+    start(client, employee_id)
+    updated = client.patch(f'/api/employees/{employee_id}',
+        json={'contract_type':'FT','base_salary':8500000,'hourly_rate':None})
+    assert updated.status_code == 200
+    assert updated.json()['base_salary'] == 8500000
     assert profile(client, base_salary=None).status_code == 422
     assert profile(client, full_name=' ').status_code == 422
     response = profile(client, contract_type='PT', primary_shift='PT_AM', base_salary=None, hourly_rate=28000)
     assert response.status_code == 201
     assert response.json()['hourly_rate'] == 28000
-    assert response.json()['employee_id'] == 'NV0002'
+    assert response.json()['employee_id'] == 'NV0003'
     client.cookies.clear()
     assert client.get('/api/employees').status_code == 401
     assert profile(client).status_code == 401
+
+
+def test_local_demo_mode_skips_login_only_for_loopback(env):
+    app, client, *_ = env
+    app.state.settings.demo_mode = True
+    with app.state.session_factory() as db:
+        demo_user = ensure_demo_user(db)
+        assert demo_user.username == DEMO_USERNAME
+        assert demo_user.role == 'manager'
+
+    client.post('/api/auth/logout')
+    assert client.get('/api/auth/me').json()['role'] == 'manager'
+    assert client.get('/api/hrm/auth/me').json()['role'] == 'hr'
+    employee_id = profile(client).json()['employee_id']
+    assert start(client, employee_id)['session_id']
+
+    remote = client.get('/api/auth/me', headers={'x-test-client-address': '198.51.100.8'})
+    assert remote.status_code == 401
+    app.state.settings.demo_mode = False
+    with app.state.session_factory() as db:
+        disable_demo_user(db)
+    assert client.get('/api/auth/me').status_code == 401
+    assert client.get('/api/auth/status').json()['setup_required'] is False
 
 
 def test_idempotent_profile_and_concurrent_ids(env):

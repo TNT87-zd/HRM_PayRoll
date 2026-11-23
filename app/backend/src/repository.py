@@ -75,10 +75,11 @@ def validate_reference(payload, settings):
     refs = reference_data(settings)
     if payload.branch_id not in {r["branch_id"] for r in refs["branches"]}:
         raise HTTPException(422, "Chi nhánh không hợp lệ")
-    shifts = {r["shift_id"]: r for r in refs["shifts"]}
-    shift = shifts.get(payload.primary_shift)
-    if not shift or shift.get("contract_type") != payload.contract_type:
-        raise HTTPException(422, "Ca làm không phù hợp loại hợp đồng")
+    if payload.primary_shift:
+        shifts = {r["shift_id"]: r for r in refs["shifts"]}
+        shift = shifts.get(payload.primary_shift)
+        if not shift or shift.get("contract_type") != payload.contract_type:
+            raise HTTPException(422, "Ca làm không phù hợp loại hợp đồng")
 
 
 def employee_item(db, employee, face_service, include_pay=True):

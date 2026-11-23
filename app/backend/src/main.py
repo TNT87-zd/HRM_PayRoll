@@ -35,6 +35,10 @@ def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_de
         application.state.engine, application.state.session_factory = engine, factory
         with factory() as db:
             seed_employees(db, settings)
+            if settings.demo_mode:
+                auth.ensure_demo_user(db)
+            else:
+                auth.disable_demo_user(db)
         estimator = pose_estimator or PoseEstimator(settings.landmark_model)
         auto_load_liveness = (face_engine is None) if liveness_detector is None else False
         face = FaceService(
