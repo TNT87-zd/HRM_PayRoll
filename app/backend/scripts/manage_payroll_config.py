@@ -2,17 +2,40 @@
 import argparse
 import copy
 import json
+import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from sqlalchemy import create_engine
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session
-from config import Settings
+from dotenv import load_dotenv
+from config import PROJECT_ROOT, Settings
+from database import begin_write, open_database
 from hrm import store
 from hrm.payroll_configuration import resolve,save_profile,month_value
+
+
+def backup_postgres(url, destination, settings):
+    pg_dump = shutil.which('pg_dump')
+    if not pg_dump:
+        local = settings.storage_dir / 'postgres-runtime/pgsql/bin/pg_dump.exe'
+        if not local.is_file():
+            raise ValueError('Cần pg_dump trong PATH để sao lưu PostgreSQL trước khi lưu cấu hình.')
+        pg_dump = str(local)
+    dsn = URL.create('postgresql', username=url.username, host=url.host, port=url.port,
+                     database=url.database, query=url.query)
+    env = os.environ.copy()
+    if url.password is not None:
+        env['PGPASSWORD'] = url.password
+    result = subprocess.run([pg_dump, '--no-password', '--format=custom',
+                             '--file', str(destination), '--dbname', dsn.render_as_string()], env=env)
+    if result.returncode:
+        raise ValueError('Sao lưu PostgreSQL thất bại. Cấu hình lương chưa được lưu.')
 
 
 def main():
@@ -29,34 +52,43 @@ def main():
     imp.add_argument('--reviewed-by',required=True)
     imp.add_argument('--confirm-contracts',action='store_true')
     check=sub.add_parser('check');check.add_argument('--month',required=True)
-    args=parser.parse_args();settings=Settings();url=make_url(settings.database_url)
-    if url.get_backend_name()!='sqlite' or not url.database or url.database==':memory:':
-        raise ValueError('Cần SQLite trên đĩa')
-    dbpath=Path(url.database).resolve(strict=True)
-    print('SQLite:',dbpath)
-    # rw refuses to create missing databases; ro is used for draft/check.
-    mode='rw' if args.command=='import' else 'ro'
-    engine=create_engine('sqlite://',creator=lambda:sqlite3.connect(dbpath.as_uri()+'?mode='+mode,uri=True,timeout=30))
+    args=parser.parse_args()
+    load_dotenv(PROJECT_ROOT / '.env')
+    settings=Settings();url=make_url(settings.database_url)
+    is_sqlite = url.get_backend_name() == 'sqlite'
+    if is_sqlite:
+        if not url.database or url.database == ':memory:':
+            raise ValueError('Cần SQLite trên đĩa')
+        dbpath=Path(url.database).resolve(strict=True)
+        print('SQLite:',dbpath)
+        mode='rw' if args.command=='import' else 'ro'
+        engine=create_engine('sqlite://',creator=lambda:sqlite3.connect(dbpath.as_uri()+'?mode='+mode,uri=True,timeout=30))
+        read_transaction = 'BEGIN'
+    else:
+        engine,_ = open_database(url)
+        print('PostgreSQL')
+        read_transaction = 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'
     try:
         if args.command=='import':
             if not args.confirm_contracts: raise ValueError('Cần rà soát hợp đồng rồi thêm --confirm-contracts')
             profile=json.loads(Path(args.file).read_text(encoding='utf-8-sig'))
             if profile.get('reviewed') is not True: raise ValueError('Sau khi rà soát, sửa reviewed thành true trong JSON')
-            backup=settings.data_dir/'backups'/('payroll_config_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f')+'.sqlite3')
+            extension = '.sqlite3' if is_sqlite else '.dump'
+            backup=settings.data_dir/'backups'/('payroll_config_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f')+extension)
             backup.parent.mkdir(parents=True,exist_ok=True)
-            with sqlite3.connect(dbpath.as_uri()+'?mode=ro',uri=True) as source, sqlite3.connect(backup) as target:
-                source.backup(target)
-            print('Backup:',backup)
-            with engine.connect() as connection:
-                connection.exec_driver_sql('BEGIN IMMEDIATE')
-                with Session(bind=connection) as con:
-                    value=save_profile(con,profile,args.reviewed_by)
-                    con.flush()
-                connection.commit()
+            with Session(engine) as con, con.begin():
+                begin_write(con)
+                if is_sqlite:
+                    with sqlite3.connect(dbpath.as_uri()+'?mode=ro',uri=True) as source, sqlite3.connect(backup) as target:
+                        source.backup(target)
+                else:
+                    backup_postgres(url, backup, settings)
+                print('Backup:',backup)
+                value=save_profile(con,profile,args.reviewed_by)
             print('Đã lưu cấu hình:',value['profile_id'],value['valid_from'],'->',value['valid_until'])
         else:
             with engine.connect() as connection:
-                connection.exec_driver_sql('BEGIN')
+                connection.exec_driver_sql(read_transaction)
                 with Session(bind=connection) as con:
                     if args.command=='draft':
                         for m in (args.from_month,args.valid_from,args.valid_until):month_value(m)

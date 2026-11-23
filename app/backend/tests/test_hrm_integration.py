@@ -132,7 +132,6 @@ def test_kiosk_to_timesheet_no_double_writes(env, monkeypatch):
         "lat": 16.0471,
         "lon": 108.2208,
     }
-
     response = client.post("/api/kiosk/recognize", files=files, data=data)
     assert response.status_code == 200, response.text
     assert response.json()["recorded"] is True
@@ -146,18 +145,15 @@ def test_kiosk_to_timesheet_no_double_writes(env, monkeypatch):
     response = client.post("/api/kiosk/recognize", files=files, data=data)
     assert response.status_code == 200, response.text
     assert response.json()["recorded"] is True
-
     response = client.get(
         "/api/hrm/attendance",
         params={"month": scan_time.strftime("%Y-%m")},
     )
     assert response.status_code == 200, response.text
     assert response.json()[0]["status"] == "present"
-
     with app.state.session_factory() as db:
         assert db.scalar(select(func.count()).select_from(AttendanceRecord)) == 2
         assert db.scalar(select(func.count()).select_from(AttendanceAssignment)) == 2
-
     data["lat"] = 0
     assert client.post("/api/kiosk/recognize", files=files, data=data).status_code == 403
     client.post("/api/auth/logout")

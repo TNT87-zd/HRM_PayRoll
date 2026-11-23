@@ -2,6 +2,7 @@
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from sqlalchemy.engine import URL
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 FACE_THRESHOLD, FACE_MIN_MARGIN = 0.55, 0.08
@@ -12,11 +13,28 @@ MODEL_VERSION = "buffalo_l:w600k_r50:512-v1"
 PREPROCESSING_VERSION = "arcface-112-rgb-l2:baseline-v1"
 
 
+def configured_database_url() -> str:
+    if url := os.getenv("HRM_DB_URL"):
+        return url
+    if secret := os.getenv("HRM_DB_PASSWORD_FILE"):
+        password = Path(secret).read_text(encoding="utf-8").rstrip("\r\n")
+        if not password:
+            raise ValueError("HRM_DB_PASSWORD_FILE is empty")
+        return URL.create(
+            "postgresql+psycopg",
+            username=os.environ["HRM_DB_USER"],
+            password=password,
+            host=os.environ["HRM_DB_HOST"],
+            database=os.environ["HRM_DB_NAME"],
+        ).render_as_string(hide_password=False)
+    return ""
+
+
 @dataclass
 class Settings:
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("HRM_DATA_DIR", PROJECT_ROOT / "data")))
     storage_dir: Path = field(default_factory=lambda: Path(os.getenv("HRM_STORAGE_DIR", PROJECT_ROOT / "data/private")))
-    database_url: str = field(default_factory=lambda: os.getenv("HRM_DB_URL", ""))
+    database_url: str = field(default_factory=configured_database_url)
     landmark_model: Path = field(default_factory=lambda: PROJECT_ROOT / "models/mediapipe/face_landmarker.task")
     threshold: float = field(default_factory=lambda: float(os.getenv("HRM_FACE_THRESHOLD", FACE_THRESHOLD)))
     min_margin: float = field(default_factory=lambda: float(os.getenv("HRM_FACE_MIN_MARGIN", FACE_MIN_MARGIN)))

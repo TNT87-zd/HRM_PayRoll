@@ -6,8 +6,7 @@ import time
 from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select, update
-from sqlalchemy.dialects.sqlite import insert
-from database import get_db
+from database import get_db, insert_if_missing
 from models import Counter, LoginSession, User
 from schemas import Credentials
 
@@ -89,7 +88,7 @@ def setup(payload: Credentials, request: Request, response: Response, db=Depends
     same_origin(request)
     if not local_setup_allowed(request):
         raise HTTPException(403, "Thiết lập tài khoản đầu tiên từ localhost")
-    db.execute(insert(Counter).values(name="auth_setup", value=0).on_conflict_do_nothing())
+    insert_if_missing(db, Counter, name="auth_setup", value=0)
     db.execute(update(Counter).where(Counter.name == "auth_setup").values(value=Counter.value + 1))
     if db.scalar(select(User.id).limit(1)) is not None:
         db.rollback()

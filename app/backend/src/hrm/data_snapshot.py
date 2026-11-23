@@ -102,7 +102,8 @@ def export_snapshot(con, data_dir, month):
         if payroll:
             (clean/'payroll_saved.json').write_text(json.dumps(payroll,ensure_ascii=False,indent=2),encoding='utf-8')
         manifest=dict(schema_version=1, month=month,snapshot_id=run_id, timezone='Asia/Ho_Chi_Minh',
-            source='SQLITE_SNAPSHOT', created_at=datetime.now(core.VN).isoformat(),
+            source=('POSTGRESQL_SNAPSHOT' if con.get_bind().dialect.name == 'postgresql' else 'SQLITE_SNAPSHOT'),
+            created_at=datetime.now(core.VN).isoformat(),
             scan_count=len(data['events']),shift_count=len(data['shifts']),daily_count=len(data['attendance']),
             unassigned_count=len(unassigned),event_sources=sorted({e['source'] for e in data['events']}),
             payroll_status=payroll.get('status') if payroll else 'NOT_CALCULATED',

@@ -1,0 +1,16 @@
+.git
+.venv
+**/__pycache__
+**/.pytest_cache
+**/.env
+**/.env.*
+backups
+data/*
+!data/clean
+data/clean/*
+!data/clean/branches.csv
+!data/clean/devices.csv
+!data/clean/shifts.csv
+deploy
+models
+app/frontend/vendor/mediapipe
