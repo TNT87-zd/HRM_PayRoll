@@ -26,9 +26,36 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 
 Với file `.env` mới, đặt mật khẩu PostgreSQL cục bộ trong cả `POSTGRES_PASSWORD` và phần mật khẩu của `HRM_DB_URL`. Nếu dùng Docker, chạy `docker compose -f compose.postgres.yml up -d --wait`, rồi chạy `.\run_windows.bat`. Nếu dùng PostgreSQL cài sẵn, xem mục [Chạy với PostgreSQL](#chạy-với-postgresql). Mở `http://127.0.0.1:8000`. Với cơ sở dữ liệu mới, chọn **Thiết lập tài khoản quản lý đầu tiên** trên trang đăng nhập.
 
-- **Lịch ca, bảng công, tài khoản và bảng lương của máy trình diễn** nằm trong PostgreSQL của máy đó. Muốn tập với cùng dữ liệu trên máy riêng, dùng một bản sao demo đã ẩn danh do nhóm cung cấp và phục hồi vào PostgreSQL trống trước lần mở FastAPI đầu tiên.
+- **Lịch ca, bảng công, tài khoản và bảng lương của máy trình diễn** nằm trong PostgreSQL của máy đó. Muốn tập độc lập với cùng một bộ dữ liệu giả, dùng [script tạo dữ liệu demo](#dữ-liệu-demo-cho-cả-nhóm).
 - **Thử bằng camera trên máy riêng** cần thêm MediaPipe và hai model ONNX của FaceID. Chạy `.\.venv\Scripts\python.exe app/backend/scripts/setup_face_assets.py` để cài MediaPipe. Đặt các model ONNX theo [hướng dẫn đăng ký nhân viên](docs/employee-registration-implementation.md).
 - **Thứ tự tập demo** là đăng nhập quản lý → phân ca → ghi nhận hoặc bổ sung chấm công → tính lương từng nhân viên. Sau đó đổi sang tài khoản nhân viên để xem lịch, bảng công và lương cá nhân.
+
+## Dữ liệu demo cho cả nhóm
+
+Bộ demo tạo mới dữ liệu giả cho CN01 trong tháng **10/2026**, gồm một nhân viên FT, một nhân viên PT, lịch ca, chấm công, OT đã duyệt, một ca PT thiếu lượt ra và cấu hình lương để bấm tính. Cơ sở dữ liệu `hrm_demo` chạy riêng ở cổng PostgreSQL `55432`, FastAPI demo ở cổng `8001`.
+
+Sau khi pull code, cài Python 3.12 và thư viện như phần trên. Mở PowerShell ở thư mục dự án. Nếu dùng Docker Compose, tạo file cấu hình demo:
+
+```powershell
+if (-not (Test-Path .env.demo)) { Copy-Item .env.demo.example .env.demo }
+notepad .env.demo
+```
+
+Trong `.env.demo`, thay `replace_with_a_private_password` ở cả hai chỗ bằng cùng một mật khẩu cục bộ gồm chữ và số. Lưu file, rồi chạy:
+
+```powershell
+docker compose --env-file .env.demo -p hrm-demo -f compose.postgres.yml up -d --wait
+.\.venv\Scripts\python.exe -X utf8 app/backend/scripts/seed_demo.py
+.\.venv\Scripts\python.exe -m uvicorn main:app --app-dir app/backend/src --host 127.0.0.1 --port 8001 --env-file .env.demo
+```
+
+Nếu dùng PostgreSQL cài sẵn, tạo trước database trống tên `hrm_demo` trên máy và sửa `HRM_DB_URL` trong `.env.demo` cho đúng cổng và tài khoản, rồi chạy hai lệnh Python. Chạy script trước lần mở FastAPI cho database mới. Chạy lại script sẽ giữ dữ liệu và mật khẩu đã có.
+
+Mở [bảng chấm công demo tháng 10/2026](http://127.0.0.1:8001/portal.html?month=2026-10#attendance). Script hỏi mật khẩu HRM của nhóm demo lúc tạo dữ liệu. Tài khoản `demo_manager` dùng mật khẩu quản lý. Hai tài khoản `demo_ft` và `demo_pt` dùng mật khẩu nhân viên demo bạn vừa nhập.
+
+- Đăng nhập `demo_manager`, mở **Bảng chấm công** và tìm ca `O26-DEMO-PT01-20261026` thiếu lượt ra. Mở **Tính lương** và bấm tính từng nhân viên hoặc cả kỳ. Mục **Duyệt đơn nghỉ** có một đơn giả lập đang chờ duyệt.
+- Đổi sang `demo_ft` hoặc `demo_pt`, chọn kỳ **10/2026** để xem dữ liệu cá nhân. Các lượt chấm công có nguồn `GENERATED_TEST` và được loại khỏi chỉ số vận hành trên trang Tổng quan. Bộ demo phục vụ bảng công và tính lương, chưa có ảnh hay mẫu khuôn mặt.
+- Để dừng bản demo, nhấn `Ctrl+C` ở cửa sổ FastAPI, rồi chạy `docker compose --env-file .env.demo -p hrm-demo -f compose.postgres.yml stop` nếu dùng Docker.
 
 ## Chạy Windows / PowerShell
 

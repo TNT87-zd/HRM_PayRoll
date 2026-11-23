@@ -2,15 +2,15 @@ services:
   postgres:
     image: postgres:17
     environment:
-      POSTGRES_DB: hrm_dev
+      POSTGRES_DB: ${HRM_POSTGRES_DB:-hrm_dev}
       POSTGRES_USER: hrm_dev
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${HRM_POSTGRES_PORT:-5432}:5432"
     volumes:
       - hrm_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hrm_dev -d hrm_dev"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hrm_dev -d \"$${POSTGRES_DB}\""]
       interval: 3s
       timeout: 3s
       retries: 20

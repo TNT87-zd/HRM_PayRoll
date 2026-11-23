@@ -41,5 +41,6 @@ __pycache__/
 .env
 .env.*
 !.env.example
+!.env.demo.example
 /deploy/secrets/
 /deploy/restore/
