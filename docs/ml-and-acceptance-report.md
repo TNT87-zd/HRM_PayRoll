@@ -1,6 +1,6 @@
 # Báo cáo Đánh giá Kỹ thuật & Trạng thái Nghiệm thu Hệ thống
 
-Cập nhật: **16/11/2026** — tài liệu phản ánh đúng trạng thái thực tế của mã nguồn, dữ liệu, mô hình và hạ tầng trong `HRM_PayRoll` tại thời điểm kiểm thử.
+Cập nhật: **23/11/2026** — tài liệu phản ánh đúng trạng thái thực tế của mã nguồn, dữ liệu, mô hình và hạ tầng trong `HRM_PayRoll` tại thời điểm kiểm thử.
 
 ---
 
@@ -9,10 +9,10 @@ Cập nhật: **16/11/2026** — tài liệu phản ánh đúng trạng thái th
 | Phân hệ | Trạng thái hiện tại | Phạm vi & giới hạn thực tế |
 |---|---|---|
 | **Môi trường & CI** | Đã chuẩn hóa và ghim dependency | [app/backend/requirements.txt](../app/backend/requirements.txt) ghim phiên bản (bao gồm `openpyxl`, `scikit-learn`, `lightgbm`, `joblib`, `pyarrow`). Đã thêm CI [.github/workflows/ci.yml](../.github/workflows/ci.yml); chưa chạy trực tiếp trên GitHub runner từ local. |
-| **Đóng gói & Vận hành DB** | Đã có cấu hình đóng gói & backup | Đã thêm [Dockerfile](../Dockerfile), [docker-compose.yml](../docker-compose.yml) và [backup_sqlite.py](../app/backend/scripts/backup_sqlite.py) (WAL online backup + `PRAGMA integrity_check` + SHA-256 + retention). Máy hiện tại chưa cài Docker nên chưa chạy `docker build`; chưa dùng Alembic migration và chưa có stack observability tập trung. |
+| **Đóng gói & Vận hành DB** | Đã có cấu hình đóng gói & backup | Đã thêm [Dockerfile](../Dockerfile), [Dockerfile.local](../Dockerfile.local), [docker-compose.yml](../docker-compose.yml), [compose.shared.yml](../compose.shared.yml) và [backup_sqlite.py](../app/backend/scripts/backup_sqlite.py) (WAL online backup + `PRAGMA integrity_check` + SHA-256 + retention). Hỗ trợ cả SQLite và PostgreSQL; chưa dùng Alembic migration và chưa có stack observability tập trung. |
 | **Face Recognition & Liveness** | Đã bật MiniFASNet ONNX + kiểm tra đa khung hình | `FaceService` nạp `MiniFASNetV2.onnx` (scale 2.7) + `MiniFASNetV1SE.onnx` (scale 4.0), kiểm tra sai khác giữa các frame liên tiếp (`check_temporal_liveness`) và hỗ trợ active pose-motion (`active_challenge`). Chưa đánh giá FAR/FRR/APCER/BPCER trên tập ảnh/video thực địa tại cửa hàng; mới xác minh trên mẫu kiểm thử chuẩn và test tổng hợp. |
-| **Chấm công & Tính lương** | Hoạt động đầy đủ theo chính sách demo | Kiosk + Portal + SQLite chạy thông suốt, có audit trail, khóa kỳ lương, xuất Excel. Thuế, bảo hiểm và phụ cấp theo chính sách demo cấu hình bởi HR, chưa tự tính theo biểu thuế/luật bảo hiểm bắt buộc. |
-| **3 Mô hình ML & API dự báo** | Đã train, lưu artifact và mở API dự báo | Pipeline trong `app/backend/src/ml/` sinh artifact vào `models/ml/` và mở `/api/analytics/ml/*` + tab **Phân tích AI (ML)** trên [admin.html](../app/frontend/admin.html). Dữ liệu huấn luyện là dữ liệu mô phỏng (`data/features/*.parquet`), không phải lịch sử giao dịch thực tế ngoài cửa hàng. |
+| **Chấm công & Tính lương** | Hoạt động với chính sách 2026 | Kiosk + Portal + SQLite/PostgreSQL chạy thông suốt, có audit trail, khóa kỳ lương, xuất Excel. Engine [core.py](../app/backend/src/hrm/core.py) tự tính bảo hiểm bắt buộc (10,5% NLĐ / 21,5% DN) và thuế TNCN lũy tiến 5 bậc 2026 (giảm trừ 15,5 triệu / 6,2 triệu) theo cấu hình trong [payroll_2026_policy.json](../app/backend/src/hrm/payroll_2026_policy.json). |
+| **3 Mô hình ML & API dự báo** | Đã train, lưu artifact và mở API + UI dự báo | Pipeline trong `app/backend/src/ml/` sinh artifact vào `models/ml/` từ `data/features/*.parquet` và mở `/api/analytics/ml/*` + mục **Phân tích AI** (`#phan-tich-ai`) trên [admin.html](../app/frontend/admin.html). Dữ liệu huấn luyện là dữ liệu mô phỏng (`data/features/*.parquet`), không phải lịch sử giao dịch thực tế ngoài cửa hàng. |
 
 ---
 
@@ -64,6 +64,6 @@ Tất cả mô hình được huấn luyện qua `app/backend/scripts/train_ml_m
 
 ## 4. Kết quả kiểm thử đã chạy sau chỉnh sửa cuối
 
-- `pytest app/backend/tests -v`: **48 passed, 0 failed** (gồm test đăng ký mặt, tích hợp HRM, xuất Excel, liveness/anti-spoofing, 3 mô hình ML + API dự báo, và backup SQLite WAL).
-- `node --test app/frontend/tests/face-capture.test.mjs`: **5 passed, 0 failed**.
-- `node --check` trên 6 file JS/MJS chính và `python -m compileall` trên `app/backend/src` + `app/backend/scripts`: đạt toàn bộ.
+- `pytest app/backend/tests -v`: **59 passed, 0 failed** (gồm test đăng ký mặt, tích hợp HRM, xuất Excel, liveness/anti-spoofing, đồng hồ ứng dụng `#9`, 3 mô hình ML + API dự báo + kiểm tra `data/features/*.parquet`, và backup SQLite WAL).
+- `node --test app/frontend/tests/face-capture.test.mjs app/frontend/tests/admin-ml.test.mjs`: **12 passed, 0 failed** (`6` test thu ảnh khuôn mặt + `6` test module chuyển đổi dữ liệu Phân tích AI).
+- `node --check` trên toàn bộ 14 file JS/MJS trong `app/frontend/js/` và `python -m compileall` trên `app/backend/src` + `app/backend/scripts`: đạt toàn bộ.

@@ -48,8 +48,11 @@ def ensure_demo_user(db):
                     role="manager")
         db.add(user)
         db.commit()
-    elif not user.enabled or user.role != "manager":
+    elif user.role != "manager":
         raise RuntimeError(f"Reserved demo account {DEMO_USERNAME!r} must be an enabled manager")
+    elif not user.enabled:
+        user.enabled = True
+        db.commit()
     return user
 
 

@@ -48,10 +48,5 @@ jobs:
 
       - name: Run frontend unit tests and JS syntax checks
         run: |
-          node --test app/frontend/tests/face-capture.test.mjs
-          node --check app/frontend/js/face-capture-core.mjs
-          node --check app/frontend/js/enroll.mjs
-          node --check app/frontend/js/portal-messaging.js
-          node --check app/frontend/js/shell.js
-          node --check app/frontend/js/workforce.js
-          node --check app/frontend/js/cafe-integrated.js
+          node --test app/frontend/tests/face-capture.test.mjs app/frontend/tests/admin-ml.test.mjs
+          for f in app/frontend/js/*.js app/frontend/js/*.mjs; do node --check "$f"; done

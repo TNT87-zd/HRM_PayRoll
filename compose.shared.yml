@@ -35,6 +35,8 @@ services:
       - private_data:/app/data/private
       - payroll_reports:/app/data/reports
       - face_models:/app/models/insightface/models/buffalo_l
+      - liveness_models:/app/models/liveness
+      - ml_models:/app/models/ml
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/auth/status', timeout=3).close()"]
       interval: 10s
@@ -73,5 +75,7 @@ volumes:
   private_data:
   payroll_reports:
   face_models:
+  liveness_models:
+  ml_models:
   caddy_data:
   caddy_config:

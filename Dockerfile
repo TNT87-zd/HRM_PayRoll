@@ -17,8 +17,8 @@ COPY data/clean/branches.csv data/clean/devices.csv data/clean/shifts.csv ./data
 
 RUN python app/backend/scripts/setup_face_assets.py \
     && useradd --create-home --uid 10001 hrm \
-    && mkdir -p /app/data/private /app/data/reports /app/models/insightface/models/buffalo_l \
-    && chown -R hrm:hrm /app/data
+    && mkdir -p /app/data/private /app/data/reports /app/models/insightface/models/buffalo_l /app/models/liveness /app/models/ml \
+    && chown -R hrm:hrm /app/data /app/models
 
 USER hrm
 CMD ["python", "-m", "uvicorn", "main:app", "--app-dir", "app/backend/src", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

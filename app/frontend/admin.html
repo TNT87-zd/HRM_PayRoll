@@ -16,6 +16,7 @@
     <nav aria-label="Điều hướng quản lý">
       <a href="#tong-quan"><span aria-hidden="true">▦</span>Tổng quan</a>
       <a href="#chuyen-can"><span aria-hidden="true">▥</span>Thống kê chuyên cần</a>
+      <a href="#phan-tich-ai"><span aria-hidden="true">◈</span>Phân tích AI</a>
       <a href="/kiosk.html"><span aria-hidden="true">◎</span>Điểm danh Kiosk</a>
       <a href="/enroll.html"><span aria-hidden="true">♙</span>Đăng ký khuôn mặt</a>
       <a href="/portal.html#schedule" data-destination="schedule"><span aria-hidden="true">▤</span>Lịch làm việc &amp; ca</a>
@@ -45,7 +46,7 @@
         </div>
       </div>
     </section>
-    <div class="admin-toolbar wf-card">
+    <div id="admin-toolbar" class="admin-toolbar wf-card">
       <div class="admin-control"><label for="report-day">Ngày báo cáo</label><input id="report-day" type="date" min="2000-01-01" required></div>
       <div class="admin-control"><label for="report-range">Khoảng xem</label><select id="report-range"><option value="1">1 ngày</option><option value="7">7 ngày</option><option value="30">30 ngày</option></select></div>
       <div class="admin-actions">
@@ -105,6 +106,51 @@
         </div>
         <p id="attendance-results" class="admin-muted" role="status"></p>
         <div id="attendance-table" class="admin-table"></div>
+      </section>
+      <section id="ml-view" hidden>
+        <p id="ml-status" class="admin-feedback" role="status"></p>
+        <div id="ml-metrics" class="admin-metrics admin-metrics-3" aria-label="Chỉ số mô hình AI"></div>
+        <div class="admin-grid admin-grid-2">
+          <section class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <h2>Cảnh báo bất thường chấm công</h2>
+                <p id="ml-anomaly-note" class="admin-muted"></p>
+              </div>
+              <button type="button" id="ml-refresh" class="admin-button">Làm mới phân tích</button>
+            </div>
+            <div id="ml-anomaly-table" class="admin-table"></div>
+          </section>
+          <section class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <h2>Dự báo nguy cơ nghỉ việc 60 ngày</h2>
+                <p id="ml-attrition-note" class="admin-muted"></p>
+              </div>
+            </div>
+            <div id="ml-attrition-table" class="admin-table"></div>
+          </section>
+        </div>
+        <section class="admin-card admin-journal">
+          <div class="admin-card-head">
+            <div>
+              <h2>Dự báo nhu cầu nhân sự theo giờ</h2>
+              <p id="ml-staffing-note" class="admin-muted"></p>
+            </div>
+          </div>
+          <div class="admin-filter">
+            <div class="admin-control">
+              <label for="ml-staff-branch">Chi nhánh dự báo</label>
+              <select id="ml-staff-branch">
+                <option value="CN01">CN01 · Hải Châu</option>
+                <option value="CN02">CN02 · Thanh Khê</option>
+                <option value="CN03">CN03 · Sơn Trà</option>
+                <option value="CN04">CN04 · Ngũ Hành Sơn</option>
+              </select>
+            </div>
+          </div>
+          <div id="ml-staffing-table" class="admin-table"></div>
+        </section>
       </section>
     </div>
   </main>

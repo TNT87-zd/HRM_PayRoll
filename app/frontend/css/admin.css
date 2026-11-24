@@ -40,6 +40,7 @@
 .admin-feedback:empty { display: none; }
 
 .admin-metrics { display: grid; gap: 14px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 18px; }
+.admin-metrics-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .admin-metric, .admin-card { min-width: 0; border: 1px solid #ebe2d7; border-radius: 18px; background: white; padding: 20px; box-shadow: 0 3px 8px #38200c05; }
 .admin-metric { position: relative; border-top: 3px solid #d39661; }
 .admin-metric:nth-child(2) { border-top-color: #71957e; }
@@ -52,6 +53,7 @@
 .admin-metric small { font-size: 12px; }
 
 .admin-grid { display: grid; gap: 18px; grid-template-columns: minmax(0, 1.8fr) minmax(240px, 1fr); }
+.admin-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .admin-card h2 { margin: 0; }
 .admin-card-head { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
 .admin-card-head p, .admin-muted { margin: 4px 0 0; color: #766252; font-size: 12px; }
@@ -82,12 +84,13 @@
 .admin-shift-summary progress::-webkit-progress-value { background: #b77a4d; }
 
 @media (max-width: 1120px) {
-  .admin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .admin-grid { grid-template-columns: minmax(0, 1fr); }
+  .admin-metrics, .admin-metrics-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-grid, .admin-grid-2 { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
   .admin-hero { background-size: auto, cover; }
   .admin .admin-hero h1 { font-size: 32px; }
+  .admin-metrics-3 { grid-template-columns: minmax(0, 1fr); }
   .admin-metric, .admin-card { padding: 14px; }
   .admin-metric .admin-metric-icon { position: static; margin-bottom: 6px; }
   .admin-metric > span:not(.admin-metric-icon) { padding-right: 0; }

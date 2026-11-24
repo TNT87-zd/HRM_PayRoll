@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from config import Settings
 from main import create_app
+from ml.datasets import load_feature_table
 from ml.train_models import train_all_models
 from models import User
 from routers.auth import hash_password
@@ -206,3 +207,28 @@ def test_ml_training_artifacts_and_prediction_endpoints(ml_env):
     client.post("/api/auth/logout")
     assert client.post("/api/auth/login", json={"username": "staff01", "password": "staff-password-123"}).status_code == 200
     assert client.get("/api/analytics/ml/overview").status_code == 403
+
+
+def test_default_data_dir_has_feature_parquets(tmp_path):
+    defaults = Settings()
+    for name in ("features_anomaly", "features_attrition", "features_staffing_hourly"):
+        frame = load_feature_table(defaults.data_dir, name)
+        assert not frame.empty
+
+    settings = Settings(storage_dir=tmp_path / "private")
+    app = create_app(settings, FakeEngine(), FakePose())
+
+    @app.middleware("http")
+    async def local_test_peer(request, call_next):
+        request.scope["client"] = ("127.0.0.1", 12345)
+        return await call_next(request)
+
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.post("/api/auth/setup", json={"username": "manager", "password": "test-enrollment-password"}).status_code == 200
+        admin_page = client.get("/admin.html")
+        assert admin_page.status_code == 200
+        assert "#phan-tich-ai" in admin_page.text
+        assert client.get("/api/analytics/ml/overview").status_code == 200
+        assert client.get("/api/analytics/ml/anomalies", params={"only_flagged": "true", "limit": 5}).status_code == 200
+        assert client.get("/api/analytics/ml/attrition", params={"limit": 5}).status_code == 200
+        assert client.get("/api/analytics/ml/staffing", params={"branch_id": "CN01", "limit": 5}).status_code == 200
