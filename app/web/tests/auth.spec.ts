@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 const password = 'test-password-123';
+const apiOrigin = `http://127.0.0.1:${Number(process.env.HRM_TEST_API_PORT || 8765)}`;
 async function credentials(page: Page, username: string) {
   await page.getByLabel('Tên đăng nhập', { exact: true }).fill(username);
   await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
@@ -110,7 +111,7 @@ test('expired server session returns to login with destination retained', async 
   await request.post('/api/auth/setup', { data: { username: 'manager', password } });
   await login(page, 'manager', '/app/manage/accounts');
   await expect(page.getByRole('heading', { name: 'Tài khoản nhân viên' })).toBeVisible();
-  expect((await request.post('http://127.0.0.1:8765/__test__/expire')).ok()).toBe(true);
+  expect((await request.post(`${apiOrigin}/__test__/expire`)).ok()).toBe(true);
   await page.getByRole('button', { name: 'Làm mới yêu cầu' }).click();
   await expect(page.getByRole('status')).toContainText('Phiên đăng nhập đã hết hạn');
   await credentials(page, 'manager');
@@ -120,7 +121,7 @@ test('expired server session returns to login with destination retained', async 
 
 test('HR has management access and cookie WebSocket; kiosk has its own restricted shell', async ({ page, request }) => {
   await request.post('/api/auth/setup', { data: { username: 'manager', password } });
-  expect((await request.post('http://127.0.0.1:8765/__test__/roles')).ok()).toBe(true);
+  expect((await request.post(`${apiOrigin}/__test__/roles`)).ok()).toBe(true);
   await login(page, 'hr-staff');
   await expect(page.getByRole('link', { name: 'Tài khoản nhân viên', exact: true }).first()).toBeVisible();
   expect(await page.evaluate(() => new Promise<boolean>(resolve => {

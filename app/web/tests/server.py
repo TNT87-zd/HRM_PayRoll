@@ -5,6 +5,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+TEST_PORT = int(os.environ.get('HRM_TEST_API_PORT', '8765'))
 sys.path.insert(0, str(ROOT / 'backend/src'))
 # Set isolation BEFORE importing modules (some read Settings at import time).
 with tempfile.TemporaryDirectory(prefix='hrm-web-test-') as directory:
@@ -53,4 +54,4 @@ with tempfile.TemporaryDirectory(prefix='hrm-web-test-') as directory:
         return {'ok': True}
 
     app.router.routes.append(legacy_mount)
-    uvicorn.run(app, host='127.0.0.1', port=8765)
+    uvicorn.run(app, host='127.0.0.1', port=TEST_PORT)

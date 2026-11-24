@@ -112,6 +112,8 @@ HRM_TEST_PYTHON=/absolute/path/to/python npm run test:production
 `HRM_TEST_PYTHON` defaults to `python3`. Playwright starts a disposable FastAPI
 server on 8765 and, for development tests, Vite on 5178. It refuses to reuse an
 existing server. Do not run the two browser suites concurrently on these ports.
+For parallel worktrees, set unique `HRM_TEST_API_PORT` and `HRM_TEST_WEB_PORT`
+values for each test run. Both the harness and auth fixture requests honor them.
 `tests/server.py` sets isolated data/storage/SQLite settings before importing the
 backend, disables demo mode, clears inherited HRM/Zalo configuration, and creates
 synthetic employee records. Test-only loopback fixtures seed real HR/kiosk password
