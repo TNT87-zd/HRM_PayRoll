@@ -19,6 +19,7 @@ from hrm import store as workflow_store
 from hrm.api import router as workflow_router
 from hrm.auth import router as workflow_auth_router
 from ml.service import MLAnalyticsService
+from web import register_web
 
 logger = logging.getLogger("uvicorn.error")
 mimetypes.init()
@@ -155,6 +156,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_de
             return RedirectResponse('/admin.html', status_code=303, headers=headers)
         return FileResponse(PROJECT_ROOT / "app/frontend" / path[1:], headers=headers)
 
+    register_web(application)
     application.mount("/", StaticFiles(directory=str(PROJECT_ROOT / "app/frontend"), html=True), name="frontend")
     return application
 

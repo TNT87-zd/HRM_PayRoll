@@ -25,10 +25,10 @@ jobs:
             app/backend/requirements.txt
             app/backend/requirements-dev.txt
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Install system libraries for OpenCV/LightGBM
         run: |
@@ -50,3 +50,16 @@ jobs:
         run: |
           node --test app/frontend/tests/face-capture.test.mjs app/frontend/tests/admin-ml.test.mjs
           for f in app/frontend/js/*.js app/frontend/js/*.mjs; do node --check "$f"; done
+
+      - name: Install and build React frontend
+        working-directory: app/web
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+
+      - name: Test React UI against isolated FastAPI (dev proxy and production)
+        working-directory: app/web
+        run: |
+          npm test
+          npm run test:production
