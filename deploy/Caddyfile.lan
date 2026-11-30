@@ -1,0 +1,14 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	storage file_system "{$HRM_CADDY_DATA}"
+}
+
+https://{$HRM_LAN_IP}:8443, https://{$HRM_LAN_HOST:hrm.tntcoffe}:8443 {
+	bind {$HRM_LAN_IP}
+	tls internal
+	@first_setup path /api/auth/setup /api/auth/setup/
+	respond @first_setup 404
+	reverse_proxy 127.0.0.1:8000
+}

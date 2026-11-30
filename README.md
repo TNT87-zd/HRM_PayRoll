@@ -85,6 +85,8 @@ Giữ terminal PostgreSQL mở và chạy `run_windows.bat` ở terminal khác. 
 
 Triển khai một bản FastAPI và PostgreSQL trên máy chủ chung theo [hướng dẫn triển khai cho cả nhóm](docs/shared-deployment.md). Thành viên mở URL HTTPS và đăng nhập bằng tài khoản HRM. Hướng dẫn có lệnh sao lưu PostgreSQL hiện tại, phục hồi dữ liệu CN01 và bật HTTPS.
 
+Để thử bằng điện thoại hoặc máy khác trong cùng Wi‑Fi, xem [chạy HTTPS nội bộ trên Windows](docs/lan-https.md).
+
 ## Vai trò quản lý / nhân viên
 
 - HR / manager: hồ sơ và đăng ký mặt tại /enroll.html; phân ca, bảng công, duyệt phép, tính và chốt lương tại /portal.html.
