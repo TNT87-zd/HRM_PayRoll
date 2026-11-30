@@ -43,6 +43,9 @@ jobs:
       - name: Compile-check Python backend and scripts
         run: python -m compileall -q app/backend/src app/backend/scripts
 
+      - name: Train ML models from feature datasets
+        run: python app/backend/scripts/train_ml_models.py
+
       - name: Run backend test suite
         run: python -m pytest app/backend/tests -q
 
