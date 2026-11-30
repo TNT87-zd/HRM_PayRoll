@@ -1,3 +1,10 @@
+FROM node:22-bookworm-slim AS web-build
+WORKDIR /web
+COPY app/web/package.json app/web/package-lock.json ./
+RUN npm ci
+COPY app/web ./
+RUN npm run build
+
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
@@ -13,6 +20,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 COPY app/backend/src ./app/backend/src
 COPY app/backend/scripts/setup_face_assets.py app/backend/scripts/bootstrap_shared_manager.py ./app/backend/scripts/
 COPY app/frontend ./app/frontend
+COPY --from=web-build /web/dist ./app/web/dist
 COPY data/clean/branches.csv data/clean/devices.csv data/clean/shifts.csv ./data/clean/
 
 RUN python app/backend/scripts/setup_face_assets.py \

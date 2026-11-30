@@ -137,7 +137,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_de
 
     @application.get("/", include_in_schema=False)
     def home():
-        return RedirectResponse('/login.html', status_code=303)
+        return RedirectResponse('/app', status_code=303)
 
     @application.get("/admin.html", include_in_schema=False)
     @application.get("/portal.html", include_in_schema=False)

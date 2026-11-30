@@ -10,7 +10,7 @@ test('first manager setup, session restoration and logout', async ({ page }) => 
   await page.getByRole('link', { name: 'Thiết lập quản lý đầu tiên' }).click();
   await credentials(page, 'manager');
   await page.getByRole('button', { name: 'Tạo tài khoản quản lý' }).click();
-  await expect(page.getByRole('heading', { name: 'Không gian quản lý' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Giới thiệu hệ thống' })).toBeVisible();
   await page.reload();
   await expect(page.getByText('manager', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Đăng xuất' }).click();

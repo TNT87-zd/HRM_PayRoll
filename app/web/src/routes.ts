@@ -2,7 +2,7 @@ import type { Account, Role } from './auth/types';
 export type AppRoute = { path: string; title: string; roles: Role[]; shell: 'management' | 'employee' | 'kiosk'; legacy?: string; issue?: number };
 const management: Role[] = ['hr', 'manager'];
 export const appRoutes: AppRoute[] = [
-  { path: '/manage', title: 'Không gian quản lý', roles: management, shell: 'management' },
+  { path: '/manage', title: 'Giới thiệu hệ thống', roles: management, shell: 'management' },
   { path: '/manage/accounts', title: 'Tài khoản nhân viên', roles: management, shell: 'management' },
   { path: '/manage/people', title: 'Nhân sự', roles: management, shell: 'management', legacy: '/portal.html#people', issue: 29 },
   { path: '/manage/enrollment', title: 'Đăng ký khuôn mặt', roles: management, shell: 'management', legacy: '/enroll.html', issue: 29 },

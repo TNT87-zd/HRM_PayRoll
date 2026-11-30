@@ -181,7 +181,7 @@ def test_employee_account_daily_earnings_and_sign_out(env, monkeypatch):
     assert client.post('/api/auth/logout').status_code == 200
     guard = client.get('/admin.html', follow_redirects=False)
     assert guard.status_code == 303 and guard.headers['location'].startswith('/login.html?next=')
-    assert client.get('/', follow_redirects=False).headers['location'] == '/login.html'
+    assert client.get('/', follow_redirects=False).headers['location'] == '/app'
     assert client.get('/login.html').status_code == 200
     assert client.get(self_url).status_code == 401
     assert client.post('/api/auth/login', json=credentials).json()['role'] == 'employee'
