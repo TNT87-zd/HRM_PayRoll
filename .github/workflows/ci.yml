@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            app/backend/requirements.txt
+            app/backend/requirements-dev.txt
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install system libraries for OpenCV/LightGBM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1
+
+      - name: Install Python dependencies from pinned requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r app/backend/requirements-dev.txt
+
+      - name: Compile-check Python backend and scripts
+        run: python -m compileall -q app/backend/src app/backend/scripts
+
+      - name: Train ML models from feature datasets
+        run: python app/backend/scripts/train_ml_models.py
+
+      - name: Run backend test suite
+        run: python -m pytest app/backend/tests -q
+
+      - name: Run frontend unit tests and JS syntax checks
+        run: |
+          node --test app/frontend/tests/face-capture.test.mjs app/frontend/tests/admin-ml.test.mjs
+          for f in app/frontend/js/*.js app/frontend/js/*.mjs; do node --check "$f"; done
+
+      - name: Install and build React frontend
+        working-directory: app/web
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+
+      - name: Test React UI against isolated FastAPI (dev proxy and production)
+        working-directory: app/web
+        run: |
+          npm test
+          npm run test:production

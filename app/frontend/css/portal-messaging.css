@@ -1,0 +1,54 @@
+/* Shift requests and notifications share the schedule view's quiet card language. */
+.cafe-portal .portal-feature{color:#301c12;padding:28px;margin-top:24px}
+.cafe-portal .portal-feature h2{font-size:27px;line-height:1.2;letter-spacing:-.6px;margin:7px 0 6px}
+.cafe-portal .portal-feature h3{font-size:14px;line-height:1.4;margin:0}
+.portal-feature-head,.portal-list-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.portal-feature-head{padding-bottom:22px;border-bottom:1px solid #eee7df}
+.portal-feature-head .hint{margin:0}
+.portal-eyebrow{font-size:10px;line-height:1.4;font-weight:750;letter-spacing:1px;color:#9c581c}
+.portal-summary,.portal-list-heading>span{color:#806d5d;font-size:12px}
+.portal-list-heading{margin:25px 0 12px}
+.portal-nav-count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:#9b581d;color:#fff;font-size:11px;line-height:1}
+.cafe-portal .cafe-sidebar nav a .portal-nav-count{display:inline-grid;width:auto;min-width:20px;height:20px;padding:0 5px;margin-left:5px;color:#fff;font-size:11px;background:#9b581d;vertical-align:middle}
+.portal-composer{border:1px solid #e9dfd2;border-radius:14px;background:#faf7f2;margin-top:22px;overflow:hidden}
+.portal-composer summary{display:flex;align-items:center;gap:13px;list-style:none;cursor:pointer;padding:17px 20px;color:#352219}
+.portal-composer summary::-webkit-details-marker{display:none}
+.portal-composer summary strong,.portal-composer summary small{display:block}
+.portal-composer summary strong{font-size:14px}
+.portal-composer summary small{font-size:12px;color:#827365;margin-top:2px}
+.portal-summary-icon{display:grid;place-items:center;flex:0 0 36px;height:36px;border-radius:10px;background:#3e281b;color:#fff;font-size:21px}
+.portal-summary-chevron{margin-left:auto;font-size:20px;color:#806d5d;transition:transform .2s}
+.portal-composer[open] .portal-summary-chevron{transform:rotate(180deg)}
+.portal-composer summary:focus-visible{outline:3px solid #9c581c;outline-offset:-3px}
+.cafe-portal .portal-composer form{background:#fff;margin:0;padding:20px;border-top:1px solid #e9dfd2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.cafe-portal .portal-composer label{min-width:0;font-size:12px;font-weight:650}
+.portal-note-field{grid-column:1/-1}
+.portal-form-actions{grid-column:1/-1;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.portal-form-actions span{font-size:12px;color:#827365}
+.portal-card-list{display:grid;gap:10px;max-height:600px;overflow:auto}
+.cafe-portal .portal-card-list .messaging-card{margin:0;padding:16px 18px;border:1px solid #eee5db;border-radius:12px;background:#fff;box-shadow:none}
+.cafe-portal .portal-card-list .messaging-card.is-unread{border-left:3px solid #9c581c;background:#fffcf7}
+.portal-card-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.portal-card-top strong{font-size:13px;color:#352219}
+.portal-card-time,.portal-card-note{font-size:12px;color:#827365;line-height:1.5}
+.cafe-portal .portal-card-list .messaging-card p{margin:8px 0 0;line-height:1.55}
+.portal-card-actions{display:flex;gap:8px;margin-top:13px}
+.cafe-portal .portal-card-list .messaging-card button{margin:0;padding:7px 11px;font-size:12px}
+.cafe-portal .portal-card-list .messaging-card button.secondary{background:#f3eee7;color:#62432b}
+.portal-status{font-size:11px;font-weight:700;padding:5px 9px;border-radius:99px;white-space:nowrap;background:#f7ebd4;color:#805016}
+.portal-status.approved{background:#e7f4e9;color:#22613b}
+.portal-status.rejected{background:#fcece9;color:#a33329}
+.portal-empty{border:1px dashed #dccfbe;border-radius:12px;background:#fcfaf7;padding:30px 20px;text-align:center;color:#827365;font-size:13px}
+.portal-notification-layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(265px,1fr);gap:24px;align-items:start}
+.portal-channel-card{background:#f7f2eb;border:1px solid #eee4d7;border-radius:14px;padding:22px;margin-top:25px}
+.portal-channel-card h3{margin:8px 0 7px!important}
+.portal-channel-card p{font-size:12px;line-height:1.6;color:#827365;margin:0 0 18px}
+.cafe-portal .portal-channel-card form{display:grid;grid-template-columns:1fr;background:transparent;padding:0;margin:0;gap:13px}
+.portal-channel-card label{font-size:12px}
+.cafe-portal .portal-channel-card .portal-checkbox{display:flex;flex-direction:row;align-items:flex-start;gap:9px;line-height:1.45}
+.portal-checkbox input{width:auto;flex:0 0 auto;margin:2px 0 0;accent-color:#422819}
+.portal-channel-card button{justify-self:start}
+.portal-channel-card #zaloStatus{margin-top:12px}
+.portal-feature button:focus-visible{outline:3px solid #9c581c;outline-offset:2px}
+@media(max-width:900px){.portal-notification-layout{grid-template-columns:1fr}.portal-channel-card{margin-top:0}.cafe-portal .portal-composer form{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.cafe-portal .portal-feature{padding:18px}.portal-feature-head{align-items:flex-start}.cafe-portal .portal-feature h2{font-size:23px}.cafe-portal .portal-composer form{grid-template-columns:1fr}.portal-composer summary{padding:15px}.portal-form-actions{align-items:stretch;flex-direction:column}.portal-form-actions button{width:100%}}

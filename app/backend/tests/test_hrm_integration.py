@@ -1,18 +1,23 @@
 """One login, one employee store, one attendance table; isolated test database."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import uuid
+import pytest
 from sqlalchemy import select, func
 from test_enrollment import env, profile, completed, picture
 from models import AttendanceRecord, AttendanceAssignment, Employee, User, UserEmployee
 from routers.auth import hash_password
 from hrm.core import VN
-from routers import kiosk
 
 def shift(client,eid,key='s1',start='2026-01-02T07:00:00+07:00',end='2026-01-02T15:00:00+07:00'):
     return client.put('/api/hrm/shifts',json=dict(shift_id=key,employee_id=eid,branch_id='CN01',start=start,end=end,approved_ot_minutes=60))
 
 def event(client,eid,kind,ts,key='s1'):
     return client.post('/api/hrm/events/manual',json=dict(employee_id=eid,shift_id=key,scan_type=kind,ts=ts,reason='HR đối chiếu sổ ca'))
+
+def luot_quet(client, kind):
+    files = [("files", ("q.jpg", picture(seed), "image/jpeg")) for seed in range(70, 73)]
+    return client.post("/api/kiosk/recognize", files=files,
+                       data=dict(device_id="CN01-TB01", scan_type=kind, lat=16.0471, lon=108.2208))
 
 def test_shared_profiles_payroll_and_lock(env):
     from hrm.core import load_policy
@@ -102,18 +107,12 @@ def test_shared_profiles_payroll_and_lock(env):
     assert client.get("/api/hrm/audit").json()
 
 
-def test_kiosk_to_timesheet_no_double_writes(env, monkeypatch):
+def test_kiosk_to_timesheet_no_double_writes(env, clock):
     app, client, *_ = env
     employee_id = profile(client).json()["employee_id"]
     completed(env, employee_id)
     scan_time = datetime(2026, 11, 10, 10, 0, tzinfo=VN)
-    class KioskTestClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            if tz is None:
-                return scan_time.replace(tzinfo=None)
-            return scan_time.astimezone(tz)
-    monkeypatch.setattr(kiosk, "datetime", KioskTestClock)
+    clock.set(scan_time)
     response = shift(
         client,
         employee_id,
@@ -141,6 +140,7 @@ def test_kiosk_to_timesheet_no_double_writes(env, monkeypatch):
     assert response.json()["recorded"] is False
 
     scan_time = scan_time.replace(hour=11)
+    clock.set(scan_time)
     data["scan_type"] = "OUT"
     response = client.post("/api/kiosk/recognize", files=files, data=data)
     assert response.status_code == 200, response.text
@@ -160,6 +160,36 @@ def test_kiosk_to_timesheet_no_double_writes(env, monkeypatch):
     assert client.post("/api/kiosk/recognize", files=files, data=data).status_code == 401
 
 
+def test_kiosk_takes_gio_cham_cong_from_app_clock(env, clock):
+    _, client, *_ = env
+    employee_id = profile(client).json()["employee_id"]
+    completed(env, employee_id)
+    response = shift(client, employee_id, start="2026-11-10T07:00:00+07:00", end="2026-11-10T15:00:00+07:00")
+    assert response.status_code == 200, response.text
+
+    clock.set(datetime(2026, 11, 10, 7, 10, tzinfo=VN))
+    assert luot_quet(client, "IN").json()["recorded"] is True
+    clock.set(datetime(2026, 11, 10, 15, 0, tzinfo=VN))
+    assert luot_quet(client, "OUT").json()["recorded"] is True
+
+    row, = client.get("/api/hrm/attendance", params={"month": "2026-11"}).json()
+    assert {key: row[key] for key in ("check_in", "check_out", "late_minutes")} == {
+        "check_in": "2026-11-10T07:10:00+07:00",
+        "check_out": "2026-11-10T15:00:00+07:00",
+        "late_minutes": 10,
+    }
+
+
+@pytest.mark.parametrize("clock", [None])  # env then builds the app without a clock, as main.py does
+def test_app_without_clock_runs_on_real_time(env):
+    _, client, *_ = env
+    before = datetime.now(timezone.utc)
+    response = luot_quet(client, "IN")
+    after = datetime.now(timezone.utc)
+    assert response.status_code == 200, response.text
+    assert before <= datetime.fromisoformat(response.json()["timestamp"]) <= after
+
+
 def test_no_schedule_never_records_success(env):
     app,c,*_=env
     e=profile(c).json()['employee_id']; completed(env,e)
@@ -168,6 +198,57 @@ def test_no_schedule_never_records_success(env):
     assert response.status_code==409
     with app.state.session_factory() as db:
         assert db.scalar(select(func.count()).select_from(AttendanceRecord))==0
+
+
+def test_employee_shift_request_approval_and_in_app_notification(env,monkeypatch):
+    app,c,*_=env
+    employee=profile(c).json()['employee_id']
+    with app.state.session_factory() as db:
+        account=User(username='shiftstaff',password_hash=hash_password('staff-password-123'),role='employee')
+        db.add(account);db.flush()
+        db.add(UserEmployee(user_id=account.id,employee_id=employee));db.commit()
+    c.post('/api/auth/logout')
+    assert c.post('/api/auth/login',json={'username':'shiftstaff','password':'staff-password-123'}).status_code==200
+    start=datetime.now(VN)+timedelta(days=3)
+    start=start.replace(hour=8,minute=0,second=0,microsecond=0)
+    body={'employee_id':employee,'start':start.isoformat(),'end':(start+timedelta(hours=8)).isoformat(),'note':'Xin đăng ký ca sáng'}
+    created=c.post('/api/hrm/shift-requests',json=body)
+    assert created.status_code==201
+    key=created.json()['request_id']
+    assert c.post('/api/hrm/shift-requests',json={**body,'employee_id':'other'}).status_code==403
+    assert c.post(f'/api/hrm/shift-requests/{key}/decision',json={'status':'approved'}).status_code==403
+    assert len(c.get('/api/hrm/shift-requests').json())==1
+    c.post('/api/auth/logout')
+    assert c.post('/api/auth/login',json={'username':'manager','password':'test-enrollment-password'}).status_code==200
+    assert c.post(f'/api/hrm/shift-requests/{key}/decision',json={'status':'approved'}).status_code==200
+    assert c.post(f'/api/hrm/shift-requests/{key}/decision',json={'status':'approved'}).status_code==409
+    assert any(s['shift_id']=='REQ-'+key for s in c.get('/api/hrm/shifts',params={'month':start.strftime('%Y-%m')}).json())
+    c.post('/api/auth/logout')
+    c.post('/api/auth/login',json={'username':'shiftstaff','password':'staff-password-123'})
+    notifications=c.get('/api/hrm/notifications').json()
+    assert len(notifications)==1 and notifications[0]['recipient']==employee
+    assert c.post('/api/hrm/notifications/'+notifications[0]['notification_id']+'/read',json={'read':True}).json()['read']
+    assert c.put('/api/hrm/notifications/zalo/contact',json={'phone':'84912345678','opt_in':True}).status_code==200
+    assert c.get('/api/hrm/notifications/zalo/contact').json()['phone']=='84912345678'
+    c.post('/api/auth/logout')
+    c.post('/api/auth/login',json={'username':'manager','password':'test-enrollment-password'})
+    for name in ('ZALO_ACCESS_TOKEN','ZALO_TEMPLATE_ID','ZALO_TEMPLATE_DATA_JSON'):
+        monkeypatch.delenv(name,raising=False)
+    assert c.get('/api/hrm/notifications/zalo/status').json()['awaiting_configuration']==1
+    assert c.post('/api/hrm/notifications/zalo/dispatch').status_code==409
+    import io, json
+    from hrm import api as hrm_api
+    sent=[]
+    def fake_zalo(request,timeout):
+        sent.append(json.loads(request.data))
+        return io.BytesIO(b'{"error":0,"message":"Success"}')
+    monkeypatch.setattr(hrm_api.urllib.request,'urlopen',fake_zalo)
+    monkeypatch.setenv('ZALO_ACCESS_TOKEN','test-token')
+    monkeypatch.setenv('ZALO_TEMPLATE_ID','approved-template')
+    monkeypatch.setenv('ZALO_TEMPLATE_DATA_JSON','{"employee_code":"{employee_id}","content":"{message}"}')
+    assert c.post('/api/hrm/notifications/zalo/dispatch').json()['sent']==1
+    assert sent[0]['phone']=='84912345678' and sent[0]['template_id']=='approved-template'
+    assert c.post('/api/hrm/notifications/zalo/dispatch').json()['sent']==0
 
 
 def test_leave_and_employee_scope(env):

@@ -2,6 +2,11 @@
 export const POSES = ["front", "left", "right", "up", "down"];
 export const LABELS = {front: "Nhìn thẳng", left: "Quay sang trái", right: "Quay sang phải", up: "Ngước nhẹ", down: "Cúi nhẹ"};
 
+export function scaledDimensions(width, height, maxDimension = 640) {
+  const scale = Math.min(1, maxDimension / Math.max(width, height));
+  return {width: Math.round(width * scale), height: Math.round(height * scale)};
+}
+
 export function anglesFromMatrix(data) {
   // MediaPipe Web serializes the matrix in column-major order.
   const r = (row, column) => data[column * 4 + row];

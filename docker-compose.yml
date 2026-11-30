@@ -1,0 +1,39 @@
+services:
+  hrm-app:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    container_name: hrm-payroll
+    restart: unless-stopped
+    ports:
+      - "${HRM_PORT:-8000}:8000"
+    environment:
+      HRM_DATA_DIR: /app/data
+      HRM_STORAGE_DIR: /app/data/private
+      HRM_SECURE_COOKIE: "${HRM_SECURE_COOKIE:-0}"
+      HRM_LIVENESS_ENABLED: "${HRM_LIVENESS_ENABLED:-1}"
+      HRM_LIVENESS_THRESHOLD: "${HRM_LIVENESS_THRESHOLD:-0.70}"
+      ZALO_ACCESS_TOKEN: "${ZALO_ACCESS_TOKEN:-}"
+      ZALO_TEMPLATE_ID: "${ZALO_TEMPLATE_ID:-}"
+      ZALO_TEMPLATE_DATA_JSON: "${ZALO_TEMPLATE_DATA_JSON:-}"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  backup:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    profiles: ["ops"]
+    environment:
+      HRM_DATA_DIR: /app/data
+      HRM_STORAGE_DIR: /app/data/private
+    volumes:
+      - ./data:/app/data
+    command: ["python", "app/backend/scripts/backup_sqlite.py", "--keep", "14"]

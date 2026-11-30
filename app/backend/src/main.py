@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from clock import Clock, system_clock
 from config import PROJECT_ROOT, Settings
 from database import Base, open_database
 from repository import seed_employees
@@ -17,6 +18,8 @@ from cv.head_pose import PoseEstimator
 from hrm import store as workflow_store
 from hrm.api import router as workflow_router
 from hrm.auth import router as workflow_auth_router
+from ml.service import MLAnalyticsService
+from web import register_web
 
 logger = logging.getLogger("uvicorn.error")
 mimetypes.init()
@@ -24,8 +27,10 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
 
-def create_app(settings=None, face_engine=None, pose_estimator=None):
+def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_detector=None,
+               clock: Clock | None = None):
     settings = settings or Settings()
+    clock = clock or system_clock
 
     @asynccontextmanager
     async def lifespan(application):
@@ -35,15 +40,29 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
         application.state.engine, application.state.session_factory = engine, factory
         with factory() as db:
             seed_employees(db, settings)
-        face = FaceService(settings, factory, engine=face_engine)
+            if settings.demo_mode:
+                auth.ensure_demo_user(db)
+            else:
+                auth.disable_demo_user(db)
+        estimator = pose_estimator or PoseEstimator(settings.landmark_model)
+        auto_load_liveness = (face_engine is None) if liveness_detector is None else False
+        face = FaceService(
+            settings,
+            factory,
+            engine=face_engine,
+            liveness_detector=liveness_detector,
+            pose_estimator=estimator,
+            auto_load_liveness=auto_load_liveness,
+            clock=clock,
+        )
         application.state.face = face
         face.startup()
         face.import_legacy_gallery()
-        estimator = pose_estimator or PoseEstimator(settings.landmark_model)
         enrollment = EnrollmentService(settings, factory, face, estimator)
         application.state.enrollment = enrollment
         with factory() as db:
             enrollment.cleanup(db)
+        application.state.ml = MLAnalyticsService(settings.data_dir, settings.ml_models_dir)
         application.state.dummy_password_hash = auth.hash_password("invalid-login-password")
         yield
         if hasattr(estimator, "close"):
@@ -52,6 +71,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
 
     application = FastAPI(title="HRM Payroll API", lifespan=lifespan)
     application.state.settings = settings
+    application.state.clock = clock
     application.state.login_attempts = {}
 
     application.add_middleware(
@@ -75,6 +95,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
             if content_length.isdigit() and int(content_length) > 55 * 1024 * 1024:
                 return JSONResponse({"detail": "Yêu cầu vượt giới hạn dung lượng"}, status_code=413)
         token = analytics.repository_factory.set(getattr(application.state, "session_factory", None))
+        ml_token = analytics.ml_service_var.set(getattr(application.state, "ml", None))
         workflow_token = workflow_store.context.set((getattr(application.state, "session_factory", None), settings))
         try:
             response = await call_next(request)
@@ -84,6 +105,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
             return response
         finally:
             analytics.repository_factory.reset(token)
+            analytics.ml_service_var.reset(ml_token)
             workflow_store.context.reset(workflow_token)
 
     application.include_router(auth.router)
@@ -101,7 +123,10 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
                 "pose_model_available": settings.landmark_model.is_file() and importlib.util.find_spec("mediapipe") is not None,
                 "web_assets_available": (PROJECT_ROOT / "app/frontend/vendor/mediapipe/vision_bundle.mjs").is_file(),
                 "gallery_size": len(face.gallery), "gallery_version": face.gallery_version,
-                "preprocessing_policy": "baseline", "liveness_enabled": False,
+                "preprocessing_policy": "baseline",
+                "liveness_enabled": face.liveness_enabled,
+                "liveness_models": face.liveness_models,
+                "liveness_threshold": settings.liveness_threshold,
                 "threshold": settings.threshold, "min_margin": settings.min_margin}
 
     @application.get("/api/face-assets/face_landmarker.task", include_in_schema=False)
@@ -112,7 +137,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
 
     @application.get("/", include_in_schema=False)
     def home():
-        return RedirectResponse('/login.html', status_code=303)
+        return RedirectResponse('/app', status_code=303)
 
     @application.get("/admin.html", include_in_schema=False)
     @application.get("/portal.html", include_in_schema=False)
@@ -131,6 +156,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None):
             return RedirectResponse('/admin.html', status_code=303, headers=headers)
         return FileResponse(PROJECT_ROOT / "app/frontend" / path[1:], headers=headers)
 
+    register_web(application)
     application.mount("/", StaticFiles(directory=str(PROJECT_ROOT / "app/frontend"), html=True), name="frontend")
     return application
 

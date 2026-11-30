@@ -21,7 +21,7 @@ from cv.head_pose import Pose, angles_from_matrix, classify_pose
 from cv.types import DetectedFace, FaceQualityReport
 from main import create_app
 from models import AttendanceRecord, Employee, EnrollmentSession, FaceSample, FaceTemplate, User
-from routers.auth import hash_password
+from routers.auth import DEMO_USERNAME, disable_demo_user, ensure_demo_user, hash_password
 from services.face_service import FaceService
 
 
@@ -52,7 +52,7 @@ class FakePose:
 
 
 @pytest.fixture
-def env(tmp_path):
+def env(tmp_path, clock):
     data = tmp_path / 'data'
     (data/'clean').mkdir(parents=True)
     (data/'raw').mkdir()
@@ -62,10 +62,10 @@ def env(tmp_path):
     (data/'clean/employees.csv').write_text('employee_id,full_name,branch_id,role,contract_type,primary_shift,hire_date,base_salary,hourly_rate\nNV0001,Nhân viên gốc,CN01,phuc_vu,FT,FT_AM,2026-01-01,8000000,\n', encoding="utf-8")
     settings = Settings(data_dir=data, storage_dir=tmp_path/'private')
     engine, pose = FakeEngine(), FakePose()
-    app = create_app(settings, engine, pose)
+    app = create_app(settings, engine, pose, clock=clock)
     @app.middleware('http')
     async def local_test_peer(request, call_next):
-        request.scope['client'] = ('127.0.0.1', 12345)
+        request.scope['client'] = (request.headers.get('x-test-client-address', '127.0.0.1'), 12345)
         return await call_next(request)
     with TestClient(app, base_url='http://127.0.0.1') as client:
         response = client.post('/api/auth/setup', json={'username':'manager','password':'test-enrollment-password'})
@@ -149,6 +149,29 @@ def test_profile_auth_and_reference_validation(env):
     client.cookies.clear()
     assert client.get('/api/employees').status_code == 401
     assert profile(client).status_code == 401
+
+
+def test_local_demo_mode_skips_login_only_for_loopback(env):
+    app, client, *_ = env
+    app.state.settings.demo_mode = True
+    with app.state.session_factory() as db:
+        demo_user = ensure_demo_user(db)
+        assert demo_user.username == DEMO_USERNAME
+        assert demo_user.role == 'manager'
+
+    client.post('/api/auth/logout')
+    assert client.get('/api/auth/me').json()['role'] == 'manager'
+    assert client.get('/api/hrm/auth/me').json()['role'] == 'hr'
+    employee_id = profile(client).json()['employee_id']
+    assert start(client, employee_id)['session_id']
+
+    remote = client.get('/api/auth/me', headers={'x-test-client-address': '198.51.100.8'})
+    assert remote.status_code == 401
+    app.state.settings.demo_mode = False
+    with app.state.session_factory() as db:
+        disable_demo_user(db)
+    assert client.get('/api/auth/me').status_code == 401
+    assert client.get('/api/auth/status').json()['setup_required'] is False
 
 
 def test_idempotent_profile_and_concurrent_ids(env):
@@ -261,7 +284,7 @@ def test_commit_database_failure_rolls_back_files_and_template(env):
     assert client.post(f'/api/employees/{employee}/face/sessions/{session["session_id"]}/commit').json()['ready']
 
 
-def test_preview_no_attendance_and_kiosk_deduplication(env,monkeypatch):
+def test_preview_no_attendance_and_kiosk_deduplication(env,clock,monkeypatch):
     app,client,*_=env
     from routers import analytics
     monkeypatch.setattr(analytics,'DATA',app.state.settings.data_dir/'clean')
@@ -273,18 +296,9 @@ def test_preview_no_attendance_and_kiosk_deduplication(env,monkeypatch):
     with app.state.session_factory() as db: assert db.scalar(select(func.count()).select_from(AttendanceRecord))==0
     from datetime import datetime
     from hrm.core import VN
-    from routers import kiosk
 
     scan_time = datetime(2026, 11, 10, 10, 0, tzinfo=VN)
-
-    class KioskTestClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            if tz is None:
-                return scan_time.replace(tzinfo=None)
-            return scan_time.astimezone(tz)
-
-    monkeypatch.setattr(kiosk, "datetime", KioskTestClock)
+    clock.set(scan_time)
 
     response = client.put("/api/hrm/shifts", json={
         "shift_id": "test-shift",

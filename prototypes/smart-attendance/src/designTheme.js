@@ -1,0 +1,6 @@
+import {createTheme} from '@mui/material';
+export default createTheme({
+ palette:{mode:'light',primary:{main:'#22C55E',contrastText:'#102a1c'},secondary:{main:'#3B82F6'},success:{main:'#22C55E',contrastText:'#102a1c'},warning:{main:'#F59E0B',contrastText:'#422006'},error:{main:'#EF4444'},info:{main:'#3B82F6'},background:{default:'#FFFFFF',paper:'#ffffff'},text:{primary:'#111827',secondary:'#4B5563'},divider:'#E5E7EB'},
+ shape:{borderRadius:20},typography:{fontFamily:'Inter,system-ui,sans-serif',fontSize:14,h3:{fontWeight:750,letterSpacing:'-.04em'},h4:{fontWeight:750,fontSize:'2rem',letterSpacing:'-.035em'},h5:{fontWeight:700},h6:{fontWeight:700},body1:{lineHeight:1.7},body2:{lineHeight:1.65},caption:{fontSize:'.8rem'},button:{textTransform:'none',fontWeight:650}},
+ components:{MuiButton:{defaultProps:{disableElevation:true},styleOverrides:{root:{borderRadius:14,minHeight:44,padding:'9px 16px'}}},MuiCard:{styleOverrides:{root:{border:'1px solid #E5E7EB',boxShadow:'none'}}},MuiTableCell:{styleOverrides:{head:{background:'#F3F4F6',color:'#4B5563',fontWeight:700,fontSize:13},body:{fontSize:14,padding:'17px 16px',borderColor:'#F3F4F6'}}},MuiChip:{styleOverrides:{root:{fontWeight:600}}},MuiOutlinedInput:{styleOverrides:{root:{background:'#fff',borderRadius:14}}}}
+});

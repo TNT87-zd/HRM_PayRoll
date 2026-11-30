@@ -4,59 +4,37 @@ Hướng dẫn nhận nhánh, chạy Windows, chuyển dữ liệu cũ và kiể
 
 **HRM Payroll**
 
-Chạy `./run.sh`, sau đó mở [đăng ký nhân viên](http://127.0.0.1:8000/enroll.html).
+Chạy `./run.sh`, sau đó mở [đăng ký nhân viên](http://127.0.0.1:8000/enroll.html). Script chạy cục bộ bật chế độ demo để không cần đăng nhập; mặc định chế độ này chỉ cho phép yêu cầu từ localhost.
 
-Cài đặt thư viện, model, tài khoản quản lý, kiểm thử và hiệu chỉnh nhận diện: [hướng dẫn triển khai](docs/employee-registration-implementation.md).
+Để kiểm thử luồng xác thực bình thường, chạy `HRM_DEMO_MODE=0 ./run.sh`. Chế độ demo không được bật trong Docker Compose; triển khai container vẫn yêu cầu đăng nhập.
+
+Cài đặt thư viện, model (MediaPipe + MiniFASNet liveness), tài khoản quản lý, kiểm thử và hiệu chỉnh nhận diện: [hướng dẫn triển khai](docs/employee-registration-implementation.md).
+
+Báo cáo đánh giá kỹ thuật 3 mô hình ML, liveness và trạng thái nghiệm thu: [docs/ml-and-acceptance-report.md](docs/ml-and-acceptance-report.md).
 
 Thiết kế chức năng: [kế hoạch đăng ký nhân viên](docs/employee-registration-plan.md).
 
-## Dành cho thành viên nhóm
+## Script ML, Backup & Docker
 
-**Dùng bản trình diễn trên máy chủ của nhóm.** Mở link do người chạy demo gửi và đăng nhập bằng tài khoản HRM. Nếu chạy qua Wi‑Fi, thiết bị cần truy cập được mạng nội bộ của máy chủ. Máy chủ giữ FastAPI và PostgreSQL chạy. Thành viên chỉ cần trình duyệt để xem lịch làm, bảng công và lương theo quyền tài khoản.
+```bash
+# Cài dependency đã ghim (gồm openpyxl, ML & CV)
+.venv/bin/python -m pip install -r app/backend/requirements-dev.txt
 
-**Tự chạy trên Windows sau khi pull.** Cần Python 3.12, Docker Compose hoặc PostgreSQL cài sẵn, và một file `.env` cục bộ tạo từ `.env.example`. Sau khi thay đổi đã được merge vào `main`, thành viên đã clone repo chạy:
+# Tải & kiểm tra checksum MediaPipe + MiniFASNet liveness ONNX
+.venv/bin/python app/backend/scripts/setup_face_assets.py
 
-```powershell
-git switch main
-git pull --ff-only origin main
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r app/backend/requirements.txt
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+# Huấn luyện & xuất metrics cho 3 mô hình ML (anomaly, attrition, staffing) vào models/ml/
+.venv/bin/python app/backend/scripts/train_ml_models.py
+
+# Sao lưu nóng SQLite (WAL safe) + kiểm tra SHA-256 & integrity
+.venv/bin/python app/backend/scripts/backup_sqlite.py --keep 14
+
+# Đóng gói chạy bằng Docker Compose (docker-compose.yml dùng Dockerfile.local; bản triển khai dùng chung của nhóm dùng compose.shared.yml)
+docker compose up --build
 ```
 
-Với file `.env` mới, đặt mật khẩu PostgreSQL cục bộ trong cả `POSTGRES_PASSWORD` và phần mật khẩu của `HRM_DB_URL`. Nếu dùng Docker, chạy `docker compose -f compose.postgres.yml up -d --wait`, rồi chạy `.\run_windows.bat`. Nếu dùng PostgreSQL cài sẵn, xem mục [Chạy với PostgreSQL](#chạy-với-postgresql). Mở `http://127.0.0.1:8000`. Với cơ sở dữ liệu mới, chọn **Thiết lập tài khoản quản lý đầu tiên** trên trang đăng nhập.
-
-- **Lịch ca, bảng công, tài khoản và bảng lương của máy trình diễn** nằm trong PostgreSQL của máy đó. Muốn tập độc lập với cùng một bộ dữ liệu giả, dùng [script tạo dữ liệu demo](#dữ-liệu-demo-cho-cả-nhóm).
-- **Thử bằng camera trên máy riêng** cần thêm MediaPipe và hai model ONNX của FaceID. Chạy `.\.venv\Scripts\python.exe app/backend/scripts/setup_face_assets.py` để cài MediaPipe. Đặt các model ONNX theo [hướng dẫn đăng ký nhân viên](docs/employee-registration-implementation.md).
-- **Thứ tự tập demo** là đăng nhập quản lý → phân ca → ghi nhận hoặc bổ sung chấm công → tính lương từng nhân viên. Sau đó đổi sang tài khoản nhân viên để xem lịch, bảng công và lương cá nhân.
-
-## Dữ liệu demo cho cả nhóm
-
-Bộ demo tạo mới dữ liệu giả cho CN01 trong tháng **10/2026**, gồm một nhân viên FT, một nhân viên PT, lịch ca, chấm công, OT đã duyệt, một ca PT thiếu lượt ra và cấu hình lương để bấm tính. Cơ sở dữ liệu `hrm_demo` chạy riêng ở cổng PostgreSQL `55432`, FastAPI demo ở cổng `8001`.
-
-Sau khi pull code, cài Python 3.12 và thư viện như phần trên. Mở PowerShell ở thư mục dự án. Nếu dùng Docker Compose, tạo file cấu hình demo:
-
-```powershell
-if (-not (Test-Path .env.demo)) { Copy-Item .env.demo.example .env.demo }
-notepad .env.demo
-```
-
-Trong `.env.demo`, thay `replace_with_a_private_password` ở cả hai chỗ bằng cùng một mật khẩu cục bộ gồm chữ và số. Lưu file, rồi chạy:
-
-```powershell
-docker compose --env-file .env.demo -p hrm-demo -f compose.postgres.yml up -d --wait
-.\.venv\Scripts\python.exe -X utf8 app/backend/scripts/seed_demo.py
-.\.venv\Scripts\python.exe -m uvicorn main:app --app-dir app/backend/src --host 127.0.0.1 --port 8001 --env-file .env.demo
-```
-
-Nếu dùng PostgreSQL cài sẵn, tạo trước database trống tên `hrm_demo` trên máy và sửa `HRM_DB_URL` trong `.env.demo` cho đúng cổng và tài khoản, rồi chạy hai lệnh Python. Chạy script trước lần mở FastAPI cho database mới. Chạy lại script sẽ giữ dữ liệu và mật khẩu đã có.
-
-Mở [bảng chấm công demo tháng 10/2026](http://127.0.0.1:8001/portal.html?month=2026-10#attendance). Script hỏi mật khẩu HRM của nhóm demo lúc tạo dữ liệu. Tài khoản `demo_manager` dùng mật khẩu quản lý. Hai tài khoản `demo_ft` và `demo_pt` dùng mật khẩu nhân viên demo bạn vừa nhập.
-
-- Đăng nhập `demo_manager`, mở **Bảng chấm công** và tìm ca `O26-DEMO-PT01-20261026` thiếu lượt ra. Mở **Tính lương** và bấm tính từng nhân viên hoặc cả kỳ. Mục **Duyệt đơn nghỉ** có một đơn giả lập đang chờ duyệt.
-- Đổi sang `demo_ft` hoặc `demo_pt`, chọn kỳ **10/2026** để xem dữ liệu cá nhân. Các lượt chấm công có nguồn `GENERATED_TEST` và được loại khỏi chỉ số vận hành trên trang Tổng quan. Bộ demo phục vụ bảng công và tính lương, chưa có ảnh hay mẫu khuôn mặt.
-- Để dừng bản demo, nhấn `Ctrl+C` ở cửa sổ FastAPI, rồi chạy `docker compose --env-file .env.demo -p hrm-demo -f compose.postgres.yml stop` nếu dùng Docker.
-
+Giữ terminal server mở. Đăng nhập tại http://127.0.0.1:8000/login.html.
+Lần đầu chưa có tài khoản: thiết lập quản lý ở /enroll.html.
 ## Chạy Windows / PowerShell
 
 Chạy tại thư mục gốc dự án, sau khi cài Python 3.12:
@@ -65,10 +43,12 @@ Chạy tại thư mục gốc dự án, sau khi cài Python 3.12:
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r app/backend/requirements.txt
 .\.venv\Scripts\python.exe app/backend/scripts/setup_face_assets.py
+$env:HRM_DEMO_MODE="1"
 .\.venv\Scripts\python.exe -m uvicorn main:app --app-dir app/backend/src --host 127.0.0.1 --port 8000 --reload
 ```
 
-Giữ terminal server mở. Đăng nhập tại http://127.0.0.1:8000/login.html.
+Giữ terminal server mở. Mở http://127.0.0.1:8000/portal.html; chế độ demo cục bộ được bật mặc định.
+Đặt `HRM_DEMO_MODE=0` trước khi chạy `run_windows.bat` để kiểm thử đăng nhập tại http://127.0.0.1:8000/login.html.
 Lần đầu chưa có tài khoản: thiết lập quản lý ở /enroll.html.
 Xem hướng dẫn triển khai để chuẩn bị model nhận diện và chuyển dữ liệu cũ; không xóa DB cũ.
 
@@ -119,7 +99,7 @@ Triển khai một bản FastAPI và PostgreSQL trên máy chủ chung theo [hư
 
 ## Điều kiện chấm công
 
-Cần phiên đăng nhập hợp lệ, FaceID đã nạp, thiết bị đăng ký, GPS trong bán kính chi nhánh và đúng một ca phù hợp. Kiosk và bổ sung thủ công dùng chung hàm record_event; bổ sung thủ công cần quyền HR và lý do.
+Cần phiên đăng nhập hợp lệ hoặc chế độ demo cục bộ, FaceID đã nạp, thiết bị đăng ký, GPS trong bán kính chi nhánh và đúng một ca phù hợp. Kiosk và bổ sung thủ công dùng chung hàm record_event; bổ sung thủ công cần quyền HR và lý do.
 Không có ca trả no_shift; nhiều ca phù hợp trả ambiguous_shift. Không lưu lượt chấm công bị từ chối.
 GPS dùng tọa độ chi nhánh trong data/clean/branches.csv; không tự tắt kiểm tra vị trí.
 Ảnh cũ trong thư mục không đồng nghĩa template đã được nhập thành công; xem /api/health và log khởi động.

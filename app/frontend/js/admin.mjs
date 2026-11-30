@@ -1,4 +1,11 @@
 import {accountHome, loginPage, requestJSON} from './session.mjs';
+import {
+  buildAnomalyTable,
+  buildAttritionTable,
+  buildMLMetricCards,
+  buildStaffingTable,
+  describeMLError,
+} from './admin-ml-core.mjs';
 
 const $ = id => document.getElementById(id);
 const day = $('report-day');
@@ -26,7 +33,7 @@ const states = {
 const sources = {FACE: 'Kiosk Face ID', MANUAL: 'Bổ sung thủ công', RECONCILED: 'Gắn ca sau đối soát', LEGACY_FACE: 'Tệp Kiosk cũ'};
 const needsReview = row => ['absent', 'incomplete', 'invalid'].includes(row.status)
   || row.flags.includes('leave_and_work_conflict');
-let report, currentRequest;
+let report, currentRequest, mlLoaded = false, mlLoading = false, mlRequest, mlStaffingRequest;
 let today = toISO(new Date());
 const initial = new URL(location.href).searchParams;
 const requestedDay = initial.get('day');
@@ -215,13 +222,147 @@ function render(data) {
   renderView();
 }
 
+function currentView() {
+  if (location.hash === '#chuyen-can') return 'attendance';
+  if (location.hash === '#phan-tich-ai') return 'ml';
+  return 'overview';
+}
+
+function renderMLCards(cards) {
+  const root = $('ml-metrics');
+  root.replaceChildren();
+  for (const card of cards) {
+    const box = document.createElement('div');
+    box.className = 'admin-metric';
+    const icon = document.createElement('span');
+    icon.className = 'admin-metric-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = card.icon;
+    const title = document.createElement('span');
+    title.textContent = card.title;
+    const value = document.createElement('strong');
+    value.textContent = card.value;
+    const detail = document.createElement('small');
+    detail.textContent = card.detail;
+    box.append(icon, title, value, detail);
+    root.append(box);
+  }
+}
+
+async function loadMLStaffing(branchId = $('ml-staff-branch')?.value || 'CN01') {
+  mlStaffingRequest?.abort();
+  const controller = new AbortController();
+  mlStaffingRequest = controller;
+  set('ml-staffing-note', 'Đang tải dự báo nhân sự…');
+  const data = await requestJSON(
+    '/api/analytics/ml/staffing?branch_id=' + encodeURIComponent(branchId) + '&limit=24',
+    {signal: controller.signal},
+  );
+  if (controller.signal.aborted) return;
+  const viewModel = buildStaffingTable(data);
+  set('ml-staffing-note', viewModel.summary);
+  table('ml-staffing-table', viewModel.headers, viewModel.rows, 'Chưa có dữ liệu dự báo nhân sự cho chi nhánh này.');
+}
+
+async function loadML({force = false} = {}) {
+  if ((mlLoaded || mlLoading) && !force) return;
+  mlRequest?.abort();
+  const controller = new AbortController();
+  mlRequest = controller;
+  mlLoading = true;
+  set('ml-status', 'Đang tải kết quả Phân tích AI…');
+  try {
+    const overview = await requestJSON('/api/analytics/ml/overview', {signal: controller.signal});
+    if (controller.signal.aborted) return;
+    renderMLCards(buildMLMetricCards(overview));
+    if (!overview.ready || !overview.report) {
+      mlLoaded = false;
+      set('ml-status', describeMLError('Thiếu file model đã huấn luyện'));
+      set('ml-anomaly-note', '');
+      set('ml-attrition-note', '');
+      set('ml-staffing-note', '');
+      $('ml-anomaly-table').replaceChildren();
+      $('ml-attrition-table').replaceChildren();
+      $('ml-staffing-table').replaceChildren();
+      return;
+    }
+
+    const [anomRes, attrRes, staffRes] = await Promise.allSettled([
+      requestJSON('/api/analytics/ml/anomalies?only_flagged=true&limit=25', {signal: controller.signal}),
+      requestJSON('/api/analytics/ml/attrition?limit=25', {signal: controller.signal}),
+      loadMLStaffing($('ml-staff-branch')?.value || 'CN01'),
+    ]);
+    if (controller.signal.aborted) return;
+
+    const errors = [];
+    if (anomRes.status === 'fulfilled') {
+      const vm = buildAnomalyTable(anomRes.value);
+      set('ml-anomaly-note', vm.summary);
+      table('ml-anomaly-table', vm.headers, vm.rows, 'Không có lượt chấm công nghi ngờ bất thường.');
+    } else if (anomRes.reason?.name !== 'AbortError') {
+      errors.push(anomRes.reason);
+      set('ml-anomaly-note', '');
+      table('ml-anomaly-table', [], [], 'Không tải được dữ liệu cảnh báo bất thường.');
+    }
+
+    if (attrRes.status === 'fulfilled') {
+      const vm = buildAttritionTable(attrRes.value, overview);
+      set('ml-attrition-note', vm.summary);
+      table('ml-attrition-table', vm.headers, vm.rows, 'Chưa có dữ liệu dự báo nghỉ việc.');
+    } else if (attrRes.reason?.name !== 'AbortError') {
+      errors.push(attrRes.reason);
+      set('ml-attrition-note', '');
+      table('ml-attrition-table', [], [], 'Không tải được dữ liệu dự báo nghỉ việc.');
+    }
+
+    if (staffRes.status === 'rejected' && staffRes.reason?.name !== 'AbortError') {
+      errors.push(staffRes.reason);
+      set('ml-staffing-note', '');
+      table('ml-staffing-table', [], [], 'Không tải được dữ liệu dự báo nhân sự.');
+    }
+
+    const authErr = errors.find(err => err?.status === 401);
+    if (authErr) {
+      location.replace(loginPage());
+      return;
+    }
+    mlLoaded = errors.length === 0;
+    set('ml-status', errors.length ? describeMLError(errors[0]) : '');
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    if (error?.status === 401) {
+      location.replace(loginPage());
+      return;
+    }
+    mlLoaded = false;
+    renderMLCards([]);
+    set('ml-status', describeMLError(error));
+  } finally {
+    if (mlRequest === controller) mlLoading = false;
+  }
+}
+
 function renderView() {
-  const attendance = location.hash === '#chuyen-can';
-  $('overview-view').hidden = attendance;
-  $('attendance-view').hidden = !attendance;
-  set('admin-title', attendance ? 'Thống kê chuyên cần' : 'Tổng quan vận hành');
+  const view = currentView();
+  const isOverview = view === 'overview';
+  const isAttendance = view === 'attendance';
+  const isML = view === 'ml';
+  $('overview-view').hidden = !isOverview;
+  $('attendance-view').hidden = !isAttendance;
+  $('ml-view').hidden = !isML;
+  if ($('admin-toolbar')) $('admin-toolbar').hidden = isML;
+  if (isML) {
+    $('admin-content').hidden = false;
+    set('admin-status', '');
+    loadML();
+  } else if (!report) {
+    $('admin-content').hidden = true;
+  }
+  const titles = {overview: 'Tổng quan vận hành', attendance: 'Thống kê chuyên cần', ml: 'Phân tích AI'};
+  const hashes = {overview: '#tong-quan', attendance: '#chuyen-can', ml: '#phan-tich-ai'};
+  set('admin-title', titles[view]);
   for (const link of document.querySelectorAll('.cafe-sidebar nav a[href^="#"]')) {
-    if (link.hash === (attendance ? '#chuyen-can' : '#tong-quan')) link.setAttribute('aria-current', 'page');
+    if (link.hash === hashes[view]) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
 }
@@ -235,7 +376,7 @@ async function load({silent = false} = {}) {
   const url = new URL(location.href);
   url.search = params.toString();
   history.replaceState(null, '', url);
-  if (!silent) {
+  if (!silent && currentView() !== 'ml') {
     set('admin-status', 'Đang tải dữ liệu chi nhánh…');
     $('export-attendance').hidden = true;
     $('admin-content').hidden = true;
@@ -249,7 +390,7 @@ async function load({silent = false} = {}) {
   } catch (error) {
     if (controller.signal.aborted) return;
     if (error.status === 401) location.replace(loginPage());
-    else set('admin-status', error.message);
+    else if (currentView() !== 'ml') set('admin-status', error.message);
   }
 }
 
@@ -264,7 +405,19 @@ function showDay(value) {
 $('today').onclick = () => showDay(toISO(new Date()));
 $('yesterday').onclick = () => showDay(new Date(Date.parse(today + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10));
 $('latest').onclick = () => showDay(report?.latest_date);
-$('refresh-admin').onclick = load;
+$('refresh-admin').onclick = () => (currentView() === 'ml' ? loadML({force: true}) : load());
+$('ml-refresh').onclick = () => loadML({force: true});
+$('ml-staff-branch').onchange = () => {
+  loadMLStaffing($('ml-staff-branch').value).catch(error => {
+    if (error?.name === 'AbortError') return;
+    if (error?.status === 401) location.replace(loginPage());
+    else {
+      set('ml-staffing-note', '');
+      table('ml-staffing-table', [], [], 'Không tải được dữ liệu dự báo nhân sự.');
+      set('ml-status', describeMLError(error));
+    }
+  });
+};
 day.onchange = load;
 range.onchange = load;
 $('search-attendance').oninput = renderAttendance;

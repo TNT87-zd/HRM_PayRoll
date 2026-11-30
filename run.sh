@@ -2,6 +2,7 @@
 set -euo pipefail
 project_dir="$(cd "$(dirname "$0")" && pwd)"
 cd "$project_dir"
+export HRM_DEMO_MODE="${HRM_DEMO_MODE:-1}"
 if [[ -f .env ]]; then
     set -- --env-file .env "$@"
 fi

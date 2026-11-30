@@ -3,6 +3,10 @@ import hashlib
 import io
 import json
 import math
+import os
+import re
+import urllib.error
+import urllib.request
 import uuid
 from calendar import monthrange
 from datetime import date, datetime, timedelta
@@ -58,6 +62,32 @@ class Leave(Model):
 
 class Decision(Model):
     status: Literal['approved','rejected']
+
+class ShiftRequest(Model):
+    employee_id: str
+    start: datetime
+    end: datetime
+    note: str = Field(min_length=3,max_length=300)
+
+class ReadNotification(Model):
+    read: Literal[True]
+
+class ZaloContact(Model):
+    phone: str = Field(pattern=r'^(84|\+84)[0-9]{9,10}$')
+    opt_in: bool
+
+def notify(con, recipient, title, message, link, actor):
+    item=dict(notification_id=uuid.uuid4().hex,recipient=recipient,title=title,message=message,
+              link=link,created_at=datetime.now(core.VN).isoformat(),read=False)
+    put(con,'notifications',item['notification_id'],item)
+    # External delivery requires a verified Zalo OA/ZBS account, approved template,
+    # recipient opt-in/identifier and credentials. Never send implicitly from API writes.
+    if recipient!='hr':
+        outbox=dict(id=uuid.uuid4().hex,notification_id=item['notification_id'],recipient=recipient,
+                    channel='zalo',status='awaiting_configuration',created_at=item['created_at'])
+        put(con,'notification_outbox',outbox['id'],outbox)
+    audit(con,actor,'notification_created',{'id':item['notification_id'],'recipient':recipient})
+    return item
 
 class Adjustment(Model):
     allowance: int = Field(default=0,ge=0,le=10000000000)
@@ -142,7 +172,157 @@ def save_shift(body: Shift,u=Depends(hr)):
                     raise HTTPException(409,'Ca bị chồng thời gian')
         put(con,'shifts',body.shift_id,s)
         audit(con,u['username'],'shift_update',{'before':old,'after':s})
+        notify(con,body.employee_id,'Lịch làm việc đã cập nhật',
+               f"Ca {s['start']} – {s['end']} đã được xếp cho bạn.",'/portal.html#schedule',u['username'])
     return s
+
+@router.post('/shift-requests',status_code=201)
+def create_shift_request(body: ShiftRequest,u=Depends(user)):
+    if u['role']!='hr' and body.employee_id!=u['employee_id']:
+        raise HTTPException(403,'Chỉ được đăng ký ca cho chính mình')
+    start,end=core.dt(body.start.isoformat()),core.dt(body.end.isoformat())
+    hours=(end-start).total_seconds()/3600
+    if not 0<hours<=16:
+        raise HTTPException(422,'Ca đăng ký phải dài hơn 0 và không quá 16 giờ')
+    if start<=datetime.now(core.VN):
+        raise HTTPException(422,'Chỉ được đăng ký ca trong tương lai')
+    item=dict(request_id=uuid.uuid4().hex,employee_id=body.employee_id,start=start.isoformat(),
+              end=end.isoformat(),note=body.note,status='pending',created_at=datetime.now(core.VN).isoformat())
+    with db(True) as con:
+        employee_exists(con,body.employee_id)
+        unlocked(con,start.strftime('%Y-%m'))
+        for other in records(con,'shift_requests'):
+            if other['employee_id']==body.employee_id and other['status']=='pending' and start<core.dt(other['end']) and end>core.dt(other['start']):
+                raise HTTPException(409,'Đã có đăng ký ca chờ duyệt trùng thời gian')
+        put(con,'shift_requests',item['request_id'],item)
+        audit(con,u['username'],'shift_request',item)
+        notify(con,'hr','Có đăng ký ca mới',f"Nhân viên {body.employee_id} đăng ký ca {item['start']}.",'/portal.html#schedule',u['username'])
+    return item
+
+@router.get('/shift-requests')
+def list_shift_requests(u=Depends(user)):
+    with db() as con:
+        return scope(u,records(con,'shift_requests'))
+
+@router.post('/shift-requests/{key}/decision')
+def decide_shift_request(key: str,body: Decision,u=Depends(hr)):
+    with db(True) as con:
+        item=get(con,'shift_requests',key)
+        if not item:
+            raise HTTPException(404,'Không tìm thấy đăng ký ca')
+        if item['status']!='pending':
+            raise HTTPException(409,'Đăng ký ca đã được xử lý')
+        start,end=core.dt(item['start']),core.dt(item['end'])
+        unlocked(con,start.strftime('%Y-%m'))
+        if body.status=='approved':
+            employee=employee_exists(con,item['employee_id'])
+            for other in records(con,'shifts'):
+                if other['employee_id']==item['employee_id'] and start<core.dt(other['end']) and end>core.dt(other['start']):
+                    raise HTTPException(409,'Ca được duyệt chồng lịch hiện có')
+            shift=dict(shift_id='REQ-'+key,employee_id=item['employee_id'],branch_id=employee['branch_id'],
+                       start=item['start'],end=item['end'],break_minutes=0,approved_ot_minutes=0,ot_multiplier=1.5)
+            put(con,'shifts',shift['shift_id'],shift)
+            item['shift_id']=shift['shift_id']
+        item['status']=body.status
+        item['reviewed_by']=u['username']
+        put(con,'shift_requests',key,item)
+        audit(con,u['username'],'shift_request_decision',item)
+        notify(con,item['employee_id'],'Đăng ký ca đã được xử lý',
+               'Đăng ký ca của bạn đã '+('được duyệt.' if body.status=='approved' else 'bị từ chối.'),
+               '/portal.html#schedule',u['username'])
+    return item
+
+@router.get('/notifications')
+def list_notifications(u=Depends(user)):
+    recipient='hr' if u['role']=='hr' else u['employee_id']
+    with db() as con:
+        return sorted([n for n in records(con,'notifications') if n['recipient']==recipient],
+                      key=lambda n:n['created_at'],reverse=True)[:100]
+
+@router.post('/notifications/{key}/read')
+def read_notification(key: str,body: ReadNotification,u=Depends(user)):
+    recipient='hr' if u['role']=='hr' else u['employee_id']
+    with db(True) as con:
+        item=get(con,'notifications',key)
+        if not item or item['recipient']!=recipient:
+            raise HTTPException(404,'Không tìm thấy thông báo')
+        item['read']=True
+        put(con,'notifications',key,item)
+    return item
+
+@router.get('/notifications/zalo/contact')
+def get_zalo_contact(u=Depends(user)):
+    if not u['employee_id']:
+        raise HTTPException(403,'Chỉ nhân viên liên kết mới xem số nhận tin')
+    with db() as con:
+        item=get(con,'zalo_contacts',u['employee_id'])
+        return item or {'phone':'','opt_in':False}
+
+@router.put('/notifications/zalo/contact')
+def save_zalo_contact(body: ZaloContact,u=Depends(user)):
+    if not u['employee_id']:
+        raise HTTPException(403,'Chỉ nhân viên liên kết mới đăng ký số nhận tin')
+    item={'phone':body.phone.lstrip('+'),'opt_in':body.opt_in,'employee_id':u['employee_id']}
+    with db(True) as con:
+        put(con,'zalo_contacts',u['employee_id'],item)
+        audit(con,u['username'],'zalo_contact_updated',{'employee_id':u['employee_id'],'opt_in':body.opt_in})
+    return item
+
+@router.get('/notifications/zalo/status')
+def zalo_status(u=Depends(hr)):
+    with db() as con:
+        items=records(con,'notification_outbox')
+        return {'configured':bool(os.getenv('ZALO_ACCESS_TOKEN') and os.getenv('ZALO_TEMPLATE_ID') and os.getenv('ZALO_TEMPLATE_DATA_JSON')),
+                'awaiting_configuration':sum(x['status']=='awaiting_configuration' for x in items),
+                'sent':sum(x['status']=='sent' for x in items)}
+
+@router.post('/notifications/zalo/dispatch')
+def dispatch_zalo(u=Depends(hr)):
+    token=os.getenv('ZALO_ACCESS_TOKEN')
+    template_id=os.getenv('ZALO_TEMPLATE_ID')
+    template_json=os.getenv('ZALO_TEMPLATE_DATA_JSON')
+    if not all((token,template_id,template_json)):
+        raise HTTPException(409,'Cần ZALO_ACCESS_TOKEN, ZALO_TEMPLATE_ID và ZALO_TEMPLATE_DATA_JSON')
+    try:
+        template=json.loads(template_json)
+        if not isinstance(template,dict) or not all(isinstance(k,str) and isinstance(v,str) for k,v in template.items()):
+            raise ValueError()
+    except (ValueError,TypeError):
+        raise HTTPException(422,'ZALO_TEMPLATE_DATA_JSON phải là object gồm các chuỗi')
+    sent=skipped=failed=0
+    with db() as con:
+        pending=[x for x in records(con,'notification_outbox') if x['status']=='awaiting_configuration'][:50]
+    for item in pending:
+        with db() as con:
+            contact=get(con,'zalo_contacts',item['recipient'])
+            notification=get(con,'notifications',item['notification_id'])
+        if not contact or not contact['opt_in'] or not notification:
+            skipped+=1
+            continue
+        values={'employee_id':item['recipient'],'message':notification['message'],
+                'title':notification['title'],'date':notification['created_at'][:10]}
+        payload={'phone':contact['phone'],'template_id':template_id,
+                 'template_data':{k:re.sub(r'\{(employee_id|message|title|date)\}',lambda match:values[match.group(1)],v)
+                                  for k,v in template.items()},'tracking_id':item['id'][:32]}
+        request=urllib.request.Request('https://business.openapi.zalo.me/message/template',
+            data=json.dumps(payload,ensure_ascii=False).encode(),method='POST',
+            headers={'access_token':token,'Content-Type':'application/json'})
+        try:
+            with urllib.request.urlopen(request,timeout=10) as response:
+                result=json.load(response)
+            success=result.get('error')==0
+        except (urllib.error.URLError,ValueError,TimeoutError):
+            success=False
+        with db(True) as con:
+            current=get(con,'notification_outbox',item['id'])
+            if current and current['status']=='awaiting_configuration':
+                current['status']='sent' if success else 'failed'
+                current['processed_at']=datetime.now(core.VN).isoformat()
+                put(con,'notification_outbox',item['id'],current)
+                audit(con,u['username'],'zalo_dispatch',{'id':item['id'],'status':current['status']})
+        sent+=int(success)
+        failed+=int(not success)
+    return {'sent':sent,'skipped_no_consent_or_contact':skipped,'failed':failed}
 
 def record_event(con,eid,kind,ts,actor,source,reason='',shift_id=None,event_id=None,device_id=None,similarity=0):
     employee=employee_exists(con,eid)

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Bộ giao diện nền · HRM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&family=Roboto:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="/css/theme.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <style>
+    .showcase { max-width:72rem; margin:auto; padding:var(--space-8); display:grid; gap:var(--space-6); }
+    .showcase-head,.showcase-row { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); flex-wrap:wrap; }
+    .showcase-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap:var(--space-4); }
+    .showcase h1 { margin:0; font-size:var(--text-page-title-size); }
+    .showcase p { color:var(--color-text-secondary); }
+    .showcase .ui-card { display:grid; align-content:start; gap:var(--space-4); }
+    .showcase .ui-card__title { margin:0; }
+    @media(max-width:600px) { .showcase { padding:var(--space-4); } }
+  </style>
+</head>
+<body>
+  <main class="showcase">
+    <header class="showcase-head"><div><h1>Bộ giao diện HRM</h1><p>Component nền dùng chung cho kiosk, đăng ký, quản trị và cổng nhân viên.</p></div><button id="theme-toggle" class="ui-button ui-button--secondary" type="button" aria-label="Chuyển giao diện sáng hoặc tối">Đổi sáng / tối</button></header>
+    <div class="showcase-grid">
+      <section class="ui-card" aria-labelledby="buttons-title"><h2 class="ui-card__title" id="buttons-title">Button · trạng thái</h2><div class="showcase-row"><button class="ui-button" type="button" id="toast-trigger">Lưu thay đổi</button><button class="ui-button ui-button--secondary" type="button" id="modal-trigger">Mở hộp thoại</button><button class="ui-button ui-button--ghost" type="button">Bỏ qua</button></div><div class="showcase-row"><span class="ui-badge ui-badge--success">Có mặt</span><span class="ui-badge ui-badge--warning">Đi muộn</span><span class="ui-badge ui-badge--error">Vắng</span><span class="ui-badge">Chưa đăng ký</span></div></section>
+      <section class="ui-card" aria-labelledby="form-title"><h2 class="ui-card__title" id="form-title">Input · Select</h2><label class="ui-field"><span class="ui-label">Tìm nhân viên</span><input class="ui-input" type="search" placeholder="Tên hoặc mã nhân viên" aria-describedby="search-help"><span class="ui-help" id="search-help">Có thể tìm theo tên hoặc mã.</span></label><label class="ui-field"><span class="ui-label">Phòng ban</span><select class="ui-select"><option>Tất cả phòng ban</option><option>Nhân sự</option><option>Vận hành</option></select></label></section>
+      <section class="ui-card" aria-labelledby="step-title"><h2 class="ui-card__title" id="step-title">Stepper</h2><ol class="ui-stepper" aria-label="Tiến trình đăng ký khuôn mặt"><li class="ui-step" data-step="1" data-complete="true">Chọn người</li><li class="ui-step" data-step="2" aria-current="step">Hướng dẫn</li><li class="ui-step" data-step="3">Chụp ảnh</li></ol></section>
+    </div>
+    <section class="ui-card" aria-labelledby="table-title"><h2 class="ui-card__title" id="table-title">Table · Pagination</h2><div class="ui-table-wrap"><table class="ui-table"><thead><tr><th scope="col">Nhân viên</th><th scope="col">Phòng ban</th><th scope="col">Trạng thái</th></tr></thead><tbody><tr><td>Nguyễn Minh Anh</td><td>Nhân sự</td><td><span class="ui-badge ui-badge--success">Có mặt</span></td></tr><tr><td>Trần Quốc Bảo</td><td>Vận hành</td><td><span class="ui-badge ui-badge--warning">Đi muộn</span></td></tr></tbody></table></div><nav class="ui-pagination" aria-label="Phân trang"><button class="ui-button ui-button--secondary" type="button" disabled>Trước</button><span>Trang 1 / 3</span><button class="ui-button ui-button--secondary" type="button">Sau</button></nav></section>
+    <div class="showcase-grid"><section class="ui-card" aria-labelledby="tabs-title"><h2 class="ui-card__title" id="tabs-title">Tabs</h2><div class="ui-tabs" role="tablist" aria-label="Loại chấm công"><button class="ui-tab" id="tab-today" role="tab" aria-controls="panel-today" aria-selected="true">Hôm nay</button><button class="ui-tab" id="tab-week" role="tab" aria-controls="panel-week" aria-selected="false">Tuần này</button></div><div id="panel-today" role="tabpanel" aria-labelledby="tab-today">Dữ liệu chấm công hôm nay.</div><div id="panel-week" role="tabpanel" aria-labelledby="tab-week" hidden>Dữ liệu chấm công tuần này.</div></section><section class="ui-card" aria-labelledby="states-title"><h2 class="ui-card__title" id="states-title">Empty · Loading</h2><div class="ui-empty"><strong>Chưa có bản ghi</strong><span>Chấm công mới sẽ xuất hiện tại đây.</span></div><div class="ui-skeleton" role="status" aria-label="Đang tải dữ liệu"></div></section></div>
+  </main>
+  <dialog class="ui-modal" id="sample-modal" aria-labelledby="modal-title"><h2 id="modal-title">Xác nhận thay đổi</h2><p>Bạn có muốn lưu thay đổi này?</p><div class="ui-modal__actions"><button class="ui-button ui-button--secondary" id="modal-close" type="button">Hủy</button><button class="ui-button" id="modal-confirm" type="button">Xác nhận</button></div></dialog>
+  <div class="ui-toast-region" aria-live="polite"></div>
+  <script type="module">
+    import { activateTabs, showToast } from '/js/ui-components.js';
+    activateTabs(document.querySelector('[role="tablist"]'));
+    const dialog = document.getElementById('sample-modal');
+    document.getElementById('modal-trigger').addEventListener('click', () => dialog.showModal());
+    document.getElementById('modal-close').addEventListener('click', () => dialog.close());
+    document.getElementById('modal-confirm').addEventListener('click', () => { dialog.close(); showToast('Đã lưu thay đổi.', 'success'); });
+    document.getElementById('toast-trigger').addEventListener('click', () => showToast('Đã lưu thay đổi.', 'success'));
+    document.getElementById('theme-toggle').addEventListener('click', () => {
+      const root = document.documentElement;
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    });
+  </script>
+</body>
+</html>

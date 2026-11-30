@@ -2,8 +2,8 @@
 ## HỆ THỐNG CHẤM CÔNG THÔNG MINH & TÍNH LƯƠNG TỰ ĐỘNG BẰNG NHẬN DIỆN KHUÔN MẶT
 **Học phần / Môn học:** Đồ án Khoa học Dữ liệu (DS445)  
 **Tên dự án:** HRM & Automated Payroll System with Face Recognition & AI Analytics  
-**Bối cảnh ứng dụng:** Chuỗi F&B / Cafe đa chi nhánh (*Cafe Biển Xanh - 4 chi nhánh tại Đà Nẵng*)  
-**Trạng thái tài liệu:** Bản chính thức (v1.0)
+**Bối cảnh ứng dụng:** Chuỗi F&B / Cafe đa chi nhánh (*Cafe 5TN / Biển Xanh - 4 chi nhánh tại Đà Nẵng*)  
+**Trạng thái tài liệu:** Bản kế hoạch v1.0 kèm mục **9. Đối chiếu nghiệm thu thực tế (16/11/2026)** ở cuối tài liệu
 
 ---
 
@@ -326,3 +326,21 @@ gantt
    - Báo cáo đồ án chuyên đề môn học (Word / PDF).
    - Slide thuyết trình báo cáo đề tài (PowerPoint / Canva).
    - Video demo kịch bản hoàn chỉnh (Kiosk chấm công + HR Dashboard + Tính lương + AI Insights).
+
+---
+
+## 9. ĐỐI CHIẾU NGHIỆM THU THỰC TẾ & GIỚI HẠN HIỆN TẠI (CẬP NHẬT 23/11/2026)
+
+Để đảm bảo tính trung thực khi nghiệm thu đồ án, phần dưới đây đối chiếu trực tiếp mục tiêu thiết kế ban đầu (Mục 1–8) với trạng thái thực tế trong mã nguồn hiện tại (chi tiết số liệu xem tại [docs/ml-and-acceptance-report.md](docs/ml-and-acceptance-report.md)):
+
+### 9.1. Những phần đã hoàn thành và kiểm thử tự động
+- **Core Backend, FaceID & HRM/Payroll:** Đăng ký khuôn mặt 5 hướng + phiên có consent, nhận diện SCRFD + ArcFace ONNX (`buffalo_l`), Kiosk kiểm tra GPS geofence + chống trùng lặp, phân ca, bảng công, đơn nghỉ phép, đăng ký ca + thông báo in-app/ZBS, tự động tính BHXH (10,5% NLĐ / 21,5% DN) và thuế TNCN lũy tiến 5 bậc theo cấu hình `payroll_2026_policy.json` (giảm trừ 15,5 triệu / 6,2 triệu), chốt kỳ lương và xuất Excel (`59/59` pytest và `12/12` node test đạt).
+- **Liveness / Anti-spoofing Kiosk:** Đã tích hợp passive `MiniFASNetV2.onnx` + `MiniFASNetV1SE.onnx`, kiểm tra chống phát lại frame tĩnh (`check_temporal_liveness`), hỗ trợ `active_challenge` bằng MediaPipe pose delta, và bật `liveness_enabled` thực tế trên `/api/health`.
+- **3 Mô hình ML & API dự báo:** Đã có pipeline train/eval tái lập (`app/backend/scripts/train_ml_models.py`), lưu artifact tại `models/ml/` từ `data/features/*.parquet`, mở API `/api/analytics/ml/*` và mục **Phân tích AI** (`#phan-tich-ai`) trên `admin.html` mới.
+- **Môi trường, CI, Đóng gói & Backup:** Đã hợp nhất & ghim dependency (`app/backend/requirements.txt`), thêm CI (`.github/workflows/ci.yml`), `Dockerfile`, `Dockerfile.local`, `docker-compose.yml`, `compose.shared.yml` (hỗ trợ SQLite và PostgreSQL) và script online backup SQLite (`app/backend/scripts/backup_sqlite.py`).
+
+### 9.2. Các điểm chưa đạt KPI gốc hoặc còn giới hạn so với mức Production
+1. **Model 1 (Anomaly Detection):** Đạt **F1 = 0.9765** (`ROC-AUC = 0.9998`) trên `features_anomaly.parquet` (vượt mục tiêu `0.88`), nhưng đây là dữ liệu mô phỏng; cần hiệu chuẩn lại trên log vận hành thật.
+2. **Model 2 (Employee Attrition):** **Chưa đạt mục tiêu `ROC-AUC >= 0.85`**. Kết quả thực tế là **ROC-AUC = 0.6650 ± 0.0903** trên 5-fold `StratifiedGroupKFold` theo `employee_id`, và **0.4221** trên lát cắt thời gian `test` cuối kỳ (chỉ còn 8 nhân viên nghỉ việc sau khi nhóm rủi ro cao đã nghỉ ở `train`). Chỉ dùng làm gợi ý tham khảo cho HR.
+3. **Model 3 (Staffing Forecasting):** **Chưa đạt mục tiêu `WAPE <= 15%`**. Khi loại bỏ hoàn toàn rò rỉ dữ liệu tương lai (`orders`, `revenue_vnd`, `present_staff`), `LightGBMRegressor` đạt **WAPE = 17.63%**, **MAE = 0.5952**, độ chính xác trong **±1 người = 92.94%** (tốt hơn baseline `21.91%`).
+4. **Liveness thực địa, Epic #8 & Bảo mật Production:** MiniFASNet mới xác minh trên ảnh mẫu công khai và bài test tự động; chưa có tập benchmark APCER/BPCER quay thực tế trên webcam cửa hàng. Hệ thống chưa dùng Alembic migration, chưa có stack observability tập trung, và các ticket cải tiến Kiosk/chấm công công bằng thuộc Epic `#8` (`#10`–`#25`, như Kiosk đã đăng ký thay GPS, Lần thử đầu, Chấm công dự phòng PIN, Log Lượt quét, thử thách server-side) đang chờ triển khai ở giai đoạn tiếp theo.

@@ -1,0 +1,10 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {Avatar,Button,Chip,TextField} from '@mui/material';
+import {Send,ChatBubbleOutline} from '@mui/icons-material';
+export default function TeamChat(){
+ const [messages,setMessages]=useState([{id:1,text:'Chào cả nhà 👋 Lịch ca tuần mới đã sẵn sàng. Mọi người kiểm tra giúp mình nhé!',sent:false,time:'08:30'},{id:2,text:'Mình đã xem lịch rồi. Hẹn cả nhà ở ca chiều! ☕',sent:true,time:'08:32'}]);
+ const [draft,setDraft]=useState('');const log=useRef(null);const first=useRef(true);
+ useEffect(()=>{if(first.current){first.current=false;return}if(log.current)log.current.scrollTop=log.current.scrollHeight},[messages]);
+ const send=e=>{e.preventDefault();const text=draft.trim();if(!text)return;setMessages(items=>[...items,{id:Date.now(),text,sent:true,time:new Date().toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})}]);setDraft('')};
+ return <section className="team-chat" aria-labelledby="team-chat-title"><header><div className="chat-team-icon"><ChatBubbleOutline/></div><div><h2 id="team-chat-title">Góc trao đổi của đội</h2><p><span className="chat-online"/>Cafe 5TN · Minh họa hội thoại</p></div><Chip label="ChatBubble" size="small"/></header><div className="chat-demo-notice">Bản thử giao diện · Tin nhắn chỉ nằm trên màn hình này, không gửi cho người khác.</div><div className="chat-log" ref={log} role="log" aria-label="Tin nhắn mẫu" aria-live="polite" aria-relevant="additions">{messages.map(m=><div key={m.id} className={'chat-message '+(m.sent?'sent':'received')}>{!m.sent&&<Avatar sx={{width:32,height:32,bgcolor:'#dbeafe',color:'#1d4ed8',fontSize:12}}>MA</Avatar>}<div><div className="chat-bubble">{m.text}</div><small>{m.sent?'Bạn':'Minh Anh'} · {m.time}</small></div></div>)}</div><form onSubmit={send}><TextField label="Tin nhắn thử nghiệm" placeholder="Viết một lời nhắn cho đội…" size="small" fullWidth value={draft} onChange={e=>setDraft(e.target.value)} inputProps={{maxLength:1000}}/><Button type="submit" variant="contained" disabled={!draft.trim()} endIcon={<Send/>}>Gửi</Button></form></section>
+}

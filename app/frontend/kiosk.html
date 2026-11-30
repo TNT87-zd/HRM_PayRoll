@@ -1,10 +1,14 @@
 <!DOCTYPE html>
 
-<html lang="vi">
+<html lang="vi" data-theme="light">
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
 <title>Kiosk chấm công - Cafe 5TN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin=""/>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&amp;family=Roboto:wght@400;500;700&amp;display=swap"/>
+<link rel="stylesheet" href="/css/theme.css"/>
 
 <style>
     @keyframes scan { 0% {top: 0} 50% {top: 100%} 100% {top: 0} }
@@ -12,14 +16,15 @@
              box-shadow: 0 0 14px #38bdf8; animation: scan 2.5s linear infinite; pointer-events: none; }
   </style>
 <link href="/css/cafe-integrated.css?v=20261106" rel="stylesheet"/>
-<link href="/css/capture-studio.css?v=20261107-1" rel="stylesheet"/><script defer="True" src="/js/capture-studio.js?v=20261107-1"></script></head>
-<body class="cafe-app cafe-kiosk" data-shell="none"><aside aria-label="Điều hướng chính" class="cafe-sidebar"><a class="cafe-brand" href="/admin.html"><span>☕</span><strong>CÀ PHÊ 5TN<small>NHÂN SỰ &amp; TIỀN LƯƠNG</small></strong></a><p class="cafe-nav-label">VẬN HÀNH CỬA HÀNG</p><nav><a data-cafe-link="" href="/admin.html"><span aria-hidden="true">▦</span>Tổng quan</a><a aria-current="page" data-cafe-link="" href="/kiosk.html"><span aria-hidden="true">◎</span>Điểm danh Kiosk</a><a data-cafe-link="" href="/enroll.html"><span aria-hidden="true">♙</span>Đăng ký khuôn mặt</a><a data-cafe-link="" href="/portal.html#schedule"><span aria-hidden="true">▤</span>Lịch làm việc &amp; ca</a><a data-cafe-link="" href="/portal.html#attendance"><span aria-hidden="true">◷</span>Bảng chấm công</a><a data-cafe-link="" href="/portal.html#leave"><span aria-hidden="true">✓</span>Đơn nghỉ phép</a><a data-cafe-link="" href="/portal.html#salary"><span aria-hidden="true">₫</span>Tính lương</a><a data-cafe-link="" href="/portal.html#people"><span aria-hidden="true">♧</span>Nhân sự</a><a data-cafe-link="" href="/portal.html#audit"><span aria-hidden="true">≡</span>Nhật ký thao tác</a></nav><div class="cafe-sidebar-foot">Cafe 5TN · HRM &amp; Payroll</div></aside><div class="cafe-workspace"><div class="studio-top"><span>VẬN HÀNH CỬA HÀNG <b> / CÀ PHÊ 5TN</b></span><div><a href="/portal.html">Lịch ca &amp; bảng công</a><a href="/admin.html">Tổng quan ↗</a></div></div><header class="studio-heading"><div><p class="studio-eyebrow">ĐIỂM DANH TẠI CỬA HÀNG</p><h1>Kiosk chấm công khuôn mặt</h1><p><span id="device"></span> <span class="studio-dot">•</span> Vào ca / Ra ca</p></div><div class="studio-clock"><strong id="clock">--:--:--</strong><span id="today"></span></div></header>
-<div class="kiosk-layout"><div class="kiosk-main"><section class="studio-card camera-card"><div class="studio-row"><h2>◎ Camera nhận diện</h2><span class="studio-chip" id="cameraState">Chờ camera</span></div><p class="studio-muted">Một người trong khung hình · Nhìn thẳng và giữ yên</p><div class="studio-viewfinder"><video autoplay="" id="cam" muted="" playsinline=""></video><canvas id="overlay"></canvas><div class="laser"></div><div id="cameraPlaceholder">Cho phép truy cập camera để bắt đầu chấm công</div><div aria-hidden="true" class="camera-corners"></div><div class="camera-caption-static">Đưa trọn khuôn mặt vào khung hình</div></div>
-<div aria-live="polite" id="card" role="status"><div aria-hidden="true" class="result-mark">◎</div><div class="result-body"><p class="studio-eyebrow">KẾT QUẢ LƯỢT QUÉT</p><h2 id="title">Đang chờ quét VÀO…</h2><p id="sub">Nhìn thẳng vào camera</p><p id="time"></p><div class="studio-row"><span>Điểm tương đồng</span><strong id="simTxt"></strong></div><div class="similarity-track"><div id="simBar" style="width:0%"></div><div class="threshold" style="left:55%"></div></div><small>Điểm đối chiếu khuôn mặt, không phải xác suất nhận diện đúng.</small></div></div></section>
-<div class="kiosk-actions"><button id="btnIn" onclick="setMode('IN')"><span>↪</span><strong>Vào ca</strong><small>Bắt đầu làm việc</small></button><button id="btnOut" onclick="setMode('OUT')"><span>↗</span><strong>Ra ca</strong><small>Hoàn thành ca làm</small></button><a href="/portal.html#schedule"><span>▦</span><strong>Lịch làm việc</strong><small>Xem ca đã đăng ký</small></a><a href="/portal.html#attendance"><span>◷</span><strong>Bảng chấm công</strong><small>Đối chiếu lượt vào / ra</small></a></div></div>
-<aside class="kiosk-rail"><section class="studio-card"><p class="studio-eyebrow">TRẠNG THÁI THIẾT BỊ</p><h2>Sẵn sàng cho ca làm</h2><div class="device-line"><span>Camera</span><b id="cameraDetail">Đang kết nối…</b></div><div class="device-line"><span>Vị trí</span><b id="gpsState">Đang lấy vị trí…</b></div><div class="device-line"><span>Nhận diện</span><b id="modelState">Đang kiểm tra…</b></div><p class="studio-muted">Cần đúng thiết bị, vị trí chi nhánh và lịch ca hợp lệ.</p></section>
+<link href="/css/capture-studio.css?v=20261119-1" rel="stylesheet"/><script defer="True" src="/js/capture-studio.js?v=20261107-1"></script><link rel="stylesheet" href="/css/smart-attendance.css">
+</head>
+<body class="cafe-app cafe-kiosk" data-shell="none"><div class="cafe-workspace"><header class="studio-heading"><div><p class="studio-eyebrow">ĐIỂM DANH TẠI CỬA HÀNG</p><h1>Kiosk chấm công khuôn mặt</h1><p><span id="device"></span> <span class="studio-dot">•</span> Vào ca / Ra ca</p></div><div class="studio-clock"><strong id="clock">--:--:--</strong><span id="today"></span></div></header>
+<section class="kiosk-session" aria-label="Phiên vận hành"><div class="studio-row"><strong id="sessionState" role="status">Đang kiểm tra phiên đăng nhập…</strong><button id="sessionRetry" type="button">Kiểm tra lại phiên</button></div><form id="kioskLogin" hidden><p>Đăng nhập bằng tài khoản quản lý, HR hoặc vận hành Kiosk để bắt đầu quét.</p><div class="session-fields"><label>Tài khoản<input name="username" autocomplete="username" required></label><label>Mật khẩu<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Đăng nhập và bắt đầu quét</button></div><p id="sessionError" role="alert"></p></form></section><div class="kiosk-layout"><div class="kiosk-main"><section class="studio-card camera-card"><div class="studio-row"><h2>◎ Camera nhận diện</h2><span class="studio-chip" id="cameraState">Chờ camera</span></div><p class="studio-muted">Một người trong khung hình · Nhìn thẳng và giữ yên</p><div class="studio-viewfinder"><video autoplay="" id="cam" muted="" playsinline=""></video><canvas id="overlay"></canvas><div class="laser"></div><div id="cameraPlaceholder">Cho phép truy cập camera để bắt đầu chấm công</div><div aria-hidden="true" class="camera-corners"></div><div class="camera-caption-static">Đưa trọn khuôn mặt vào khung hình</div></div>
+<div aria-live="polite" id="card" role="status"><div aria-hidden="true" class="result-mark">◎</div><div class="result-body"><p class="studio-eyebrow">KẾT QUẢ LƯỢT QUÉT</p><h2 id="title">Đang chờ quét VÀO…</h2><p id="sub">Nhìn thẳng vào camera</p><p id="time"></p><div class="studio-row"><span>Điểm tương đồng</span><strong id="simTxt"></strong></div><div class="similarity-track"><div id="simBar" style="width:0%"></div><div class="threshold" style="left:55%"></div></div><div class="studio-row" style="margin-top:6px"><span>Chống giả mạo (Liveness)</span><strong id="liveTxt">—</strong></div><small>Điểm đối chiếu khuôn mặt và kiểm tra người thật qua MiniFASNet ONNX.</small></div></div></section>
+<div class="kiosk-actions"><button id="btnIn" onclick="setMode('IN')"><span>↪</span><strong>Vào ca</strong><small>Bắt đầu làm việc</small></button><button id="btnOut" onclick="setMode('OUT')"><span>↗</span><strong>Ra ca</strong><small>Hoàn thành ca làm</small></button></div></div>
+<aside class="kiosk-rail"><section class="studio-card"><p class="studio-eyebrow">TRẠNG THÁI THIẾT BỊ</p><h2>Sẵn sàng cho ca làm</h2><div class="device-line"><span>Camera</span><b id="cameraDetail">Đang kết nối…</b></div><div class="device-line"><span>Vị trí</span><b id="gpsState">Đang lấy vị trí…</b></div><div class="device-line"><span>Nhận diện</span><b id="modelState">Đang kiểm tra…</b></div><div class="device-line"><span>Liveness</span><b id="livenessState">Đang kiểm tra…</b></div><label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-top:8px;cursor:pointer"><input type="checkbox" id="activeChallengeToggle" style="width:auto"> <span>Yêu cầu chuyển động nhẹ (Active Liveness)</span></label><p class="studio-muted">Cần đúng thiết bị, vị trí chi nhánh và lịch ca hợp lệ.</p></section>
 <section class="studio-card history-card"><div class="studio-row"><h2>Nhật ký điểm danh</h2><span class="studio-chip">Phiên hiện tại</span></div><p class="studio-muted">5 kết quả quét gần nhất trên màn hình này.</p><ul id="history"></ul><p class="studio-empty" id="historyEmpty">Chưa có lượt quét.<br/>Kết quả sẽ xuất hiện tại đây.</p><button id="btnSound" type="button">Âm thanh: Tắt</button></section>
-<section class="studio-tip"><span>☀</span><div><h3>Mẹo chấm công nhanh</h3><p>Đứng ở nơi đủ sáng, bỏ vật che mặt và nhìn thẳng. Chọn Vào ca hoặc Ra ca trước khi quét.</p><a href="/enroll.html">Đăng ký hoặc kiểm tra FaceID →</a></div></section></aside></div><script>
+<section class="studio-tip"><span>☀</span><div><h3>Mẹo chấm công nhanh</h3><p>Đứng ở nơi đủ sáng, bỏ vật che mặt và nhìn thẳng. Chọn Vào ca hoặc Ra ca trước khi quét.</p></div></section></aside></div><script>
 // ===== Cấu hình =====
 const API = '/api/kiosk/recognize';
 const DEVICE_ID = 'CN01-TB01';
@@ -31,6 +36,7 @@ else gpsError='Trình duyệt không hỗ trợ GPS';
 const SCAN_MS = 1000;
 const COOLDOWN_MS = 5000;
 let scanMode = 'IN';
+let sessionReady = false;
 
 const $ = id => document.getElementById(id);
 const video = $('cam'), cv = $('overlay'), ctx = cv.getContext('2d');
@@ -114,7 +120,8 @@ function drawBox(b, color, label) {
   cv.width = cw; cv.height = ch;
   if (!b) return;
   const s = Math.min(cw / fw, ch / fh), ox = (cw - fw * s) / 2, oy = (ch - fh * s) / 2;
-  const x = ox + b[0] * s, y = oy + b[1] * s, w = (b[2] - b[0]) * s, h = (b[3] - b[1]) * s;
+  // The preview is mirrored for the person at the kiosk; recognition uses the original frame.
+  const x = cw - ox - b[2] * s, y = oy + b[1] * s, w = (b[2] - b[0]) * s, h = (b[3] - b[1]) * s;
   ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.strokeRect(x, y, w, h);
   ctx.font = 'bold 20px sans-serif';
   const tw = ctx.measureText(label).width + 16, ty = Math.max(y - 32, 0);
@@ -130,9 +137,10 @@ function setMsg(title, sub, color) {
 }
 function setIdle() {
   const txt = scanMode === 'IN' ? 'VÀO' : 'RA';
-  const col = scanMode === 'IN' ? '#22c55e' : '#f97316';
+  const col = scanMode === 'IN' ? '#137333' : '#9a5000';
   setMsg(`Đang chờ quét ${txt}…`, 'Nhìn thẳng vào camera', col);
   $('time').textContent = ''; $('simTxt').textContent = ''; $('simBar').style.width = '0%';
+  if ($('liveTxt')) $('liveTxt').textContent = '—';
 }
 function setSim(sim, color) {
   $('simTxt').textContent = (sim * 100).toFixed(1) + '%';
@@ -181,16 +189,16 @@ function handle(r) {
   if (reason === 'no_face') { clearBox(); setIdle(); return; }
 
   if (reason === 'verifying') {
-    drawBox(r.bbox, '#eab308', 'Đang xác thực…');
-    setMsg('Đang xác thực…', REASONS.verifying, '#eab308');
-    setSim(sim, '#eab308');
+    drawBox(r.bbox, '#9a5000', 'Đang xác thực…');
+    setMsg('Đang xác thực…', REASONS.verifying, '#9a5000');
+    setSim(sim, '#9a5000');
     return;
   }
 
   const ok = r.recorded === true;
   const isDuplicate = reason === 'duplicate';
   const empName = r.full_name || r.employee_id || 'Nhân viên';
-  const color = ok ? (scanMode === 'IN' ? '#22c55e' : '#f97316') : (isDuplicate ? '#38bdf8' : '#ef4444');
+  const color = ok ? (scanMode === 'IN' ? '#137333' : '#9a5000') : (isDuplicate ? '#38bdf8' : '#ef4444');
   const time = new Date(r.timestamp || Date.now()).toLocaleTimeString('vi-VN');
   const why = REASONS[reason] || reason || 'Từ chối';
   const statusInfo = r.status_msg || (r.recorded ? `Đã ghi nhận ${scanMode === 'IN' ? 'VÀO' : 'RA'}` : why);
@@ -208,6 +216,13 @@ function handle(r) {
 
   $('time').textContent = time;
   setSim(sim, color);
+  if ($('liveTxt')) {
+    if (typeof r.liveness_score === 'number') {
+      $('liveTxt').textContent = (r.liveness_score * 100).toFixed(1) + '%';
+    } else {
+      $('liveTxt').textContent = reason === 'spoof' ? 'Không đạt' : 'Chưa bật';
+    }
+  }
 
   if (!NO_HISTORY.has(reason)) {
     addHistory(`${empName} [${scanMode}]`, statusInfo, time, color, ok);
@@ -224,7 +239,7 @@ function handle(r) {
 
 // ===== Vòng lặp gửi ảnh nhận diện =====
 async function scan() {
-  if (busy || Date.now() < pauseUntil) return;
+  if (!sessionReady || busy || Date.now() < pauseUntil) return;
   busy = true;
   try {
     if(LAT===null || LON===null) throw new Error(gpsError);
@@ -238,25 +253,80 @@ async function scan() {
     fd.append('device_id', DEVICE_ID);
     fd.append('scan_type', scanMode);
     fd.append('lat', LAT); fd.append('lon', LON);
+    if ($('activeChallengeToggle')?.checked) fd.append('active_challenge', 'true');
 
     const res = await fetch(API, {method: 'POST', body: fd});
     const text = await res.text();
     let data;
     try { data = JSON.parse(text); } catch { throw new Error('Lỗi máy chủ HTTP '+res.status+'. Kiểm tra log Uvicorn.'); }
+    if (res.status === 401 || res.status === 403) {
+      sessionReady = false;
+      $('sessionState').textContent = res.status === 401 ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' : 'Tài khoản không có quyền vận hành Kiosk.';
+      $('kioskLogin').hidden = false;
+    }
     if (!res.ok) throw new Error(typeof data.detail==='string' ? data.detail : 'Yêu cầu không hợp lệ (HTTP '+res.status+')');
     handle(data);
   } catch (e) {
-    setMsg('Chưa ghi nhận chấm công', e.message, '#eab308');
+    setMsg('Chưa ghi nhận chấm công', e.message, '#9a5000');
     pauseUntil=Date.now()+4000;
   } finally { busy = false; }
 }
 
+async function checkSession() {
+  sessionReady = false;
+  try {
+    const response = await fetch('/api/auth/me', {cache: 'no-store'});
+    if (response.status === 401) {
+      $('sessionState').textContent = 'Chưa đăng nhập · Quét khuôn mặt đang tạm dừng';
+      $('kioskLogin').hidden = false;
+      setMsg('Cần đăng nhập để chấm công', 'Đăng nhập ngay phía trên bằng tài khoản vận hành Kiosk.', '#9a5000');
+      return;
+    }
+    if (!response.ok) throw new Error('Không kiểm tra được phiên (HTTP ' + response.status + ')');
+    const account = await response.json();
+    if (!['hr', 'manager', 'kiosk'].includes(account.role)) {
+      $('sessionState').textContent = 'Tài khoản hiện tại không có quyền vận hành Kiosk';
+      $('kioskLogin').hidden = false;
+      setMsg('Cần tài khoản vận hành Kiosk', 'Đăng nhập bằng tài khoản HR, quản lý hoặc Kiosk.', '#9a5000');
+      return;
+    }
+    sessionReady = true;
+    $('sessionState').textContent = 'Đã đăng nhập: ' + account.username + ' · Sẵn sàng quét';
+    $('kioskLogin').hidden = true;
+    pauseUntil = 0;
+    setIdle();
+  } catch (error) {
+    $('sessionState').textContent = error.message + '. Bấm kiểm tra lại phiên để thử lại.';
+  }
+}
+$('sessionRetry').onclick = checkSession;
+$('kioskLogin').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  $('sessionError').textContent = '';
+  try {
+    const response = await fetch('/api/auth/login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: form.elements.username.value, password: form.elements.password.value})});
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Không đăng nhập được (HTTP ' + response.status + ')');
+    form.elements.password.value = '';
+    await checkSession();
+  } catch (error) { $('sessionError').textContent = error.message; }
+  finally { button.disabled = false; }
+};
+checkSession();
 setInterval(scan, SCAN_MS);
 fetch('/api/health').then(response => response.json()).then(health => {
   const marker = document.querySelector('#simBar + div');
   if (marker && health.threshold) marker.style.left = `${health.threshold * 100}%`;
+  if ($('livenessState')) {
+    $('livenessState').textContent = health.liveness_enabled
+      ? `Bật (${(health.liveness_models || []).join(' + ') || 'ONNX'})`
+      : 'Tắt (thiếu model ONNX)';
+  }
 }).catch(() => {});
 setMode('IN');
-</script></div><script src="/js/cafe-integrated.js?v=20261106"></script>
+</script></div>
 </body>
 </html>
