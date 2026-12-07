@@ -457,3 +457,66 @@ def test_calibration_metrics_count_wrong_identities_separately():
     result=metrics(captures,.55,.08)
     assert result['correct_known']==1 and result['wrong_identity']==1 and result['rejected_known']==1
     assert result['accepted_unknown']==0 and result['known_accept_rate']==pytest.approx(1/3)
+
+
+def test_demo_employee_seed_and_role_switch(env):
+    from models import UserEmployee
+    from routers.auth import DEMO_EMPLOYEE_ID, DEMO_EMPLOYEE_USERNAME, ensure_demo_employee
+    app, client, *_ = env
+    app.state.settings.demo_mode = True
+    with app.state.session_factory() as db:
+        ensure_demo_user(db)
+        emp_user, _ = ensure_demo_employee(db)
+        db.get(UserEmployee, emp_user.id).employee_id = 'NV0001'  # link left by the old real-profile picker
+        db.commit()
+        emp_user, emp = ensure_demo_employee(db)
+        assert emp.employee_id == DEMO_EMPLOYEE_ID
+        assert db.get(UserEmployee, emp_user.id).employee_id == DEMO_EMPLOYEE_ID
+
+    status = client.get('/api/auth/status').json()['demo_employee']
+    assert status == {'username': DEMO_EMPLOYEE_USERNAME, 'employee_id': DEMO_EMPLOYEE_ID,
+                      'full_name': 'Nhân viên Demo'}
+
+    switched = client.post('/api/auth/demo-switch', json={'role': 'employee'})
+    assert switched.status_code == 200
+    assert switched.json()['role'] == 'employee'
+    assert switched.json()['employee_id'] == DEMO_EMPLOYEE_ID
+    assert client.get('/api/hrm/auth/me').json() == {
+        'username': DEMO_EMPLOYEE_USERNAME, 'role': 'employee', 'employee_id': DEMO_EMPLOYEE_ID,
+    }
+
+    back = client.post('/api/auth/demo-switch', json={'role': 'manager'})
+    assert back.status_code == 200 and back.json()['role'] == 'manager'
+
+    remote = client.post('/api/auth/demo-switch', json={'role': 'employee'},
+                         headers={'x-test-client-address': '198.51.100.8'})
+    assert remote.status_code == 403
+
+
+def test_demo_employee_unusable_after_demo_mode_off(env):
+    from models import UserEmployee
+    from routers.auth import DEMO_EMPLOYEE_ID, DEMO_EMPLOYEE_USERNAME, ensure_demo_employee
+    app, client, *_ = env
+    app.state.settings.demo_mode = True
+    with app.state.session_factory() as db:
+        ensure_demo_user(db)
+        emp_user, _ = ensure_demo_employee(db)
+        db.get(UserEmployee, emp_user.id).employee_id = 'NV0001'
+        db.commit()
+    assert client.post('/api/auth/demo-switch', json={'role': 'employee'}).status_code == 200
+
+    app.state.settings.demo_mode = False
+    with app.state.session_factory() as db:
+        disable_demo_user(db)
+        assert db.scalar(select(func.count()).select_from(UserEmployee)
+                         .where(UserEmployee.employee_id == 'NV0001')) == 0
+        assert db.get(Employee, DEMO_EMPLOYEE_ID).employment_status == 'inactive'
+
+    assert client.get('/api/auth/me').status_code == 401
+    client.cookies.clear()
+    assert client.post('/api/auth/login', json={'username': DEMO_EMPLOYEE_USERNAME,
+                                                'password': 'nhanvien123456'}).status_code == 401
+    assert client.get('/api/auth/status').json()['demo_employee'] is None
+    register = client.post('/api/hrm/auth/employee-register',
+                           json={'employee_id': 'NV0001', 'username': 'nv0001', 'password': 'mat-khau-du-dai'})
+    assert register.status_code == 202

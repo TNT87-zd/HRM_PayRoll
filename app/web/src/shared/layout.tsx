@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import {
+  ArrowLeftRight,
   BarChart3,
   Bell,
   CalendarCheck2,
@@ -80,7 +81,7 @@ const SIDEBAR_PIN_KEY = 'hrm:sidebar-pinned';
 type NotificationRow = { notification_id: string; read: boolean };
 
 export function AppLayout({ route, children }: { route: AppRoute; children: ReactNode }) {
-  const { account, signOut } = useSession();
+  const { account, signOut, switchDemoRole } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
   const asideRef = useRef<HTMLElement | null>(null);
@@ -139,11 +140,24 @@ export function AppLayout({ route, children }: { route: AppRoute; children: Reac
   }).format(new Date());
 
   const isInternalDemo = account.username.startsWith('__');
-  const displayAccountName = isInternalDemo ? 'Quản trị viên' : account.username;
+  const isEmployeeDemo = account.username === 'nhanvien.demo';
+  const displayAccountName = isInternalDemo
+    ? 'Quản trị viên'
+    : isEmployeeDemo && account.full_name
+      ? account.full_name
+      : account.username;
   const displayRoleSubtitle = isInternalDemo
     ? `${roleNames[account.role]} · Phiên demo`
-    : roleNames[account.role];
-  const avatarSeed = isInternalDemo ? roleNames[account.role] : account.username;
+    : isEmployeeDemo
+      ? `Nhân viên Demo${account.employee_id ? ` · ${account.employee_id}` : ''}`
+      : account.employee_id
+        ? `${roleNames[account.role]} · ${account.employee_id}`
+        : roleNames[account.role];
+  const avatarSeed = isInternalDemo ? roleNames[account.role] : displayAccountName;
+  const canSwitchDemo = Boolean(account.demo_switch_available);
+  const switchTargetRole = account.role === 'employee' ? 'manager' : 'employee';
+  const switchLabel =
+    account.role === 'employee' ? 'Đổi về Quản lý' : 'Đổi sang Nhân viên';
 
   function togglePin() {
     setPinned((prev) => {
@@ -173,6 +187,20 @@ export function AppLayout({ route, children }: { route: AppRoute; children: Reac
     const nextTarget = event.relatedTarget as Node | null;
     if (!asideRef.current?.contains(nextTarget)) {
       setFocusedWithin(false);
+    }
+  }
+
+  async function handleDemoSwitch() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const next = await switchDemoRole(switchTargetRole);
+      navigate(next.role === 'employee' ? '/employee' : '/manage', { replace: true });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -212,6 +240,19 @@ export function AppLayout({ route, children }: { route: AppRoute; children: Reac
                 >
                   Về cổng quản lý
                 </Link>
+              ) : null}
+              {canSwitchDemo ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleDemoSwitch()}
+                  disabled={busy}
+                  className="border-amber-400/30 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 hover:text-amber-100"
+                >
+                  <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+                  {switchLabel}
+                </Button>
               ) : null}
               <span className="rounded-full bg-white/10 px-3 py-1 text-xs text-white/85">
                 <strong className="font-semibold">{displayAccountName}</strong> ·{' '}
@@ -376,6 +417,25 @@ export function AppLayout({ route, children }: { route: AppRoute; children: Reac
               </div>
             </div>
 
+            {canSwitchDemo ? (
+              <button
+                type="button"
+                onClick={() => void handleDemoSwitch()}
+                disabled={busy}
+                className={cn(
+                  'flex cursor-pointer items-center rounded-xl bg-primary/10 text-sm font-medium text-primary transition-colors hover:bg-primary/15 active:scale-[0.98] disabled:opacity-50',
+                  sidebarExpanded
+                    ? 'min-h-10 w-full gap-2.5 px-3 py-2'
+                    : 'size-11 justify-center',
+                )}
+              >
+                <ArrowLeftRight className="size-[18px] shrink-0" aria-hidden="true" />
+                <span className={cn('truncate', !sidebarExpanded && 'visually-hidden')}>
+                  {switchLabel}
+                </span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={logout}
@@ -431,6 +491,18 @@ export function AppLayout({ route, children }: { route: AppRoute; children: Reac
                 <span className="rounded-full bg-accent px-3 py-1 text-xs font-semibold text-accent-foreground">
                   {displayAccountName}
                 </span>
+                {canSwitchDemo ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleDemoSwitch()}
+                    disabled={busy}
+                  >
+                    <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+                    {switchLabel}
+                  </Button>
+                ) : null}
                 <Button type="button" variant="outline" size="sm" onClick={logout} disabled={busy}>
                   <LogOut className="size-3.5" aria-hidden="true" />
                   {busy ? 'Đang đăng xuất…' : 'Đăng xuất'}

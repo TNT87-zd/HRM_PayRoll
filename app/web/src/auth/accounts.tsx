@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { RefreshCw, UserCheck, UserPlus, UserX } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { ArrowLeftRight, RefreshCw, Sparkles, UserCheck, UserPlus, UserX } from 'lucide-react';
 import { CredentialFields, readCredentials } from './credentials';
+import { useSession } from './session';
+import type { DemoEmployeeInfo } from './types';
 import { errorMessage, requestJSON } from '../shared/api';
 import {
   Button,
@@ -28,7 +31,10 @@ type Registration = {
 const endpoint = '/api/hrm/auth/employee-registrations';
 
 export function AccountsPage() {
+  const { account, switchDemoRole } = useSession();
+  const navigate = useNavigate();
   const [rows, setRows] = useState<Registration[]>([]);
+  const [demoEmployee, setDemoEmployee] = useState<DemoEmployeeInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -49,8 +55,13 @@ export function AccountsPage() {
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
+    if (account?.demo_switch_available) {
+      requestJSON<{ demo_employee?: DemoEmployeeInfo | null }>('/api/auth/status', { auth: false, signal: controller.signal })
+        .then((res) => setDemoEmployee(res.demo_employee ?? null))
+        .catch(() => undefined);
+    }
     return () => controller.abort();
-  }, [load]);
+  }, [load, account?.demo_switch_available]);
 
   async function decide(row: Registration, approved: boolean) {
     if (busy) return;
@@ -105,6 +116,43 @@ export function AccountsPage() {
           </Button>
         }
       />
+
+      {account?.demo_switch_available && demoEmployee ? (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:px-5">
+          <div className="space-y-1">
+            <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Sparkles className="size-4 text-primary" aria-hidden="true" />
+              <span>Tài khoản nhân viên tích hợp sẵn để Demo & Test</span>
+            </p>
+            <p className="text-xs sm:text-sm text-muted-foreground">
+              Nhân viên: <strong className="text-foreground">{demoEmployee.full_name}</strong> (
+              <span className="font-mono">{demoEmployee.employee_id}</span>) · Tài khoản:{' '}
+              <code className="rounded bg-background px-1.5 py-0.5 font-mono font-semibold text-foreground">
+                {demoEmployee.username}
+              </code>
+            </p>
+          </div>
+          <Button
+            type="button"
+            onClick={async () => {
+              setBusy(true);
+              setError('');
+              try {
+                await switchDemoRole('employee');
+                navigate('/employee', { replace: true });
+              } catch (e) {
+                setError(errorMessage(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            disabled={busy}
+          >
+            <ArrowLeftRight className="size-4" aria-hidden="true" />
+            Mở cổng nhân viên ngay
+          </Button>
+        </div>
+      ) : null}
 
       {message ? <StatusNotice>{message}</StatusNotice> : null}
       {error ? <ErrorNotice message={error} retry={() => void load()} /> : null}

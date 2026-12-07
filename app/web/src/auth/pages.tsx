@@ -1,16 +1,29 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router';
-import { BarChart3, CalendarDays, ScanFace, ShieldCheck, Wallet } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  BarChart3,
+  CalendarDays,
+  ScanFace,
+  ShieldCheck,
+  UserRound,
+  Wallet,
+} from 'lucide-react';
 import { requestJSON, errorMessage } from '../shared/api';
 import { Button, ErrorNotice, Loading, StatusNotice } from '../shared/ui';
 import { permittedDestination } from '../routes';
 import { useSession } from './session';
 import { CredentialFields, readCredentials } from './credentials';
-import type { Account } from './types';
+import type { Account, DemoEmployeeInfo } from './types';
 import { Logo } from '@/components/logo';
 import { BannerCarousel } from '@/components/banner-carousel';
 
-type AuthStatus = { setup_required: boolean; local_setup_allowed: boolean };
+type AuthStatus = {
+  setup_required: boolean;
+  local_setup_allowed: boolean;
+  demo_mode_available?: boolean;
+  demo_employee?: DemoEmployeeInfo | null;
+};
 
 const HIGHLIGHTS = [
   { icon: ScanFace, label: 'Chấm công khuôn mặt & Liveness' },
@@ -62,6 +75,19 @@ export function AuthPage({ mode = 'login' }: { mode?: 'login' | 'setup' }) {
     }
   }
 
+  async function quickSwitch(role: 'manager' | 'employee') {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await session.switchDemoRole(role);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const allowed = status?.setup_required && status.local_setup_allowed;
 
   return (
@@ -85,6 +111,46 @@ export function AuthPage({ mode = 'login' }: { mode?: 'login' | 'setup' }) {
               : 'Hệ thống đã có tài khoản quản lý. Vui lòng đăng nhập.'
           }
         />
+      ) : null}
+
+      {mode === 'login' && status?.demo_mode_available ? (
+        <div className="mt-5 rounded-2xl border border-primary/20 bg-primary/5 p-4">
+          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <ArrowLeftRight className="size-4 text-primary" aria-hidden="true" />
+            <span>Chuyển nhanh chế độ Demo & Test</span>
+          </div>
+          {status.demo_employee ? (
+            <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+              Tài khoản nhân viên tích hợp sẵn:{' '}
+              <code className="rounded bg-background px-1.5 py-0.5 font-mono font-semibold text-foreground">
+                {status.demo_employee.username}
+              </code>{' '}
+              ({status.demo_employee.full_name} · {status.demo_employee.employee_id}). Chỉ vào được bằng nút
+              bên dưới trên localhost.
+            </p>
+          ) : null}
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void quickSwitch('employee')}
+              disabled={busy}
+            >
+              <UserRound className="size-3.5" aria-hidden="true" />
+              Vào cổng Nhân viên
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="secondary"
+              onClick={() => void quickSwitch('manager')}
+              disabled={busy}
+            >
+              <ShieldCheck className="size-3.5" aria-hidden="true" />
+              Vào cổng Quản lý
+            </Button>
+          </div>
+        </div>
       ) : null}
 
       {mode === 'login' || allowed ? (

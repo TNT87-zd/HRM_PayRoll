@@ -3,16 +3,26 @@ import hashlib
 import hmac
 import secrets
 import time
+from typing import Literal
 from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import delete, select, update
 from database import get_db, insert_if_missing
-from models import Counter, LoginSession, User
+from models import Counter, Employee, LoginSession, User, UserEmployee
 from schemas import Credentials
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 COOKIE = "hrm_session"
 DEMO_USERNAME = "__hrm_local_demo__"
+DEMO_EMPLOYEE_USERNAME = "nhanvien.demo"
+DEMO_EMPLOYEE_ID = "DEMO-NV01"
+RESERVED_DEMO_USERNAMES = {DEMO_USERNAME, DEMO_EMPLOYEE_USERNAME}
+
+
+class DemoSwitchPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["manager", "employee"]
 
 
 def client_address(request):
@@ -56,11 +66,61 @@ def ensure_demo_user(db):
     return user
 
 
+def ensure_demo_employee(db):
+    """Link the demo login to a dedicated DEMO-prefixed profile, never to a real employee."""
+    employee = db.get(Employee, DEMO_EMPLOYEE_ID)
+    if employee is None:
+        employee = Employee(employee_id=DEMO_EMPLOYEE_ID, full_name="Nhân viên Demo", branch_id="CN01",
+                            role="phuc_vu", contract_type="FT", primary_shift="A", hire_date="2026-01-01")
+        db.add(employee)
+    employee.employment_status = "active"
+
+    user = db.scalar(select(User).where(User.username == DEMO_EMPLOYEE_USERNAME))
+    if user is None:
+        user = User(username=DEMO_EMPLOYEE_USERNAME, password_hash=hash_password(secrets.token_urlsafe(48)),
+                    role="employee")
+        db.add(user)
+    user.role, user.enabled = "employee", True
+    db.flush()
+
+    link = db.get(UserEmployee, user.id)
+    if link is not None and link.employee_id != DEMO_EMPLOYEE_ID:
+        db.delete(link)
+        db.flush()
+        link = None
+    if link is None:
+        db.add(UserEmployee(user_id=user.id, employee_id=DEMO_EMPLOYEE_ID))
+    db.commit()
+    return user, employee
+
+
+def demo_employee_info(db):
+    user = db.scalar(select(User).where(User.username == DEMO_EMPLOYEE_USERNAME, User.enabled.is_(True)))
+    link = db.get(UserEmployee, user.id) if user else None
+    employee = db.get(Employee, link.employee_id) if link else None
+    if employee is None:
+        return None
+    return {"username": user.username, "employee_id": employee.employee_id, "full_name": employee.full_name}
+
+
 def disable_demo_user(db):
-    user = db.scalar(select(User).where(User.username == DEMO_USERNAME))
-    if user is not None and user.enabled:
+    """Run when demo mode is off: no demo login may stay usable or keep a profile linked."""
+    for username in RESERVED_DEMO_USERNAMES:
+        user = db.scalar(select(User).where(User.username == username))
+        if user is None:
+            continue
         user.enabled = False
-        db.commit()
+        link = db.get(UserEmployee, user.id)
+        if link is not None:
+            db.delete(link)
+    employee = db.get(Employee, DEMO_EMPLOYEE_ID)
+    if employee is not None:
+        employee.employment_status = "inactive"
+    db.commit()
+
+
+def demo_mode_active(request: Request) -> bool:
+    return bool(request.app.state.settings.demo_mode and local_setup_allowed(request))
 
 
 def same_origin(request: Request):
@@ -71,15 +131,17 @@ def same_origin(request: Request):
 
 
 def session_user(request: Request, db=Depends(get_db)):
-    if request.app.state.settings.demo_mode and local_setup_allowed(request):
+    token = request.cookies.get(COOKIE, "")
+    login = db.get(LoginSession, hashlib.sha256(token.encode()).hexdigest()) if token else None
+    user = db.get(User, login.user_id) if login and login.expires_at > time.time() else None
+    if user and user.enabled:
+        return user
+    if demo_mode_active(request):
         user = db.scalar(select(User).where(User.username == DEMO_USERNAME))
         if user is None or not user.enabled or user.role != "manager":
             raise HTTPException(503, "Tài khoản demo chưa được khởi tạo đúng cách")
         return user
-    token = request.cookies.get(COOKIE, "")
-    login = db.get(LoginSession, hashlib.sha256(token.encode()).hexdigest()) if token else None
-    user = db.get(User, login.user_id) if login and login.expires_at > time.time() else None
-    return user if user and user.enabled else None
+    return None
 
 
 def require_user(request: Request, user=Depends(session_user)):
@@ -95,6 +157,18 @@ def require_hr(user=Depends(require_user)):
     return user
 
 
+def account_payload(request: Request, db, user: User):
+    link = db.get(UserEmployee, user.id)
+    employee = db.get(Employee, link.employee_id) if link else None
+    return {
+        "username": user.username,
+        "role": user.role,
+        "demo_switch_available": demo_mode_active(request),
+        "employee_id": link.employee_id if link else None,
+        "full_name": employee.full_name if employee else None,
+    }
+
+
 def set_login(request, response, db, user):
     token = secrets.token_urlsafe(32)
     db.add(LoginSession(token_hash=hashlib.sha256(token.encode()).hexdigest(), user_id=user.id,
@@ -102,13 +176,19 @@ def set_login(request, response, db, user):
     db.commit()
     response.set_cookie(COOKIE, token, max_age=request.app.state.settings.auth_ttl,
                         httponly=True, samesite="strict", secure=request.app.state.settings.secure_cookie)
-    return {"username": user.username, "role": user.role}
+    return account_payload(request, db, user)
 
 
 @router.get("/status")
 def status(request: Request, db=Depends(get_db)):
-    return {"setup_required": db.scalar(select(User.id).where(User.username != DEMO_USERNAME).limit(1)) is None,
-            "local_setup_allowed": local_setup_allowed(request)}
+    is_demo = demo_mode_active(request)
+    demo_emp = demo_employee_info(db) if is_demo else None
+    return {
+        "setup_required": db.scalar(select(User.id).where(~User.username.in_(RESERVED_DEMO_USERNAMES)).limit(1)) is None,
+        "local_setup_allowed": local_setup_allowed(request),
+        "demo_mode_available": is_demo,
+        "demo_employee": demo_emp,
+    }
 
 
 @router.post("/setup")
@@ -118,7 +198,7 @@ def setup(payload: Credentials, request: Request, response: Response, db=Depends
         raise HTTPException(403, "Thiết lập tài khoản đầu tiên từ localhost")
     insert_if_missing(db, Counter, name="auth_setup", value=0)
     db.execute(update(Counter).where(Counter.name == "auth_setup").values(value=Counter.value + 1))
-    if db.scalar(select(User.id).where(User.username != DEMO_USERNAME).limit(1)) is not None:
+    if db.scalar(select(User.id).where(~User.username.in_(RESERVED_DEMO_USERNAMES)).limit(1)) is not None:
         db.rollback()
         raise HTTPException(409, "Tài khoản quản trị đã được thiết lập")
     user = User(username=payload.username, password_hash=hash_password(payload.password), role="manager")
@@ -146,9 +226,26 @@ def login(payload: Credentials, request: Request, response: Response, db=Depends
     return set_login(request, response, db, user)
 
 
+@router.post("/demo-switch")
+def demo_switch(payload: DemoSwitchPayload, request: Request, response: Response, db=Depends(get_db)):
+    same_origin(request)
+    if not demo_mode_active(request):
+        raise HTTPException(403, "Chuyển nhanh tài khoản chỉ khả dụng ở chế độ demo trên localhost")
+    token = request.cookies.get(COOKIE, "")
+    if token:
+        db.execute(delete(LoginSession).where(LoginSession.token_hash == hashlib.sha256(token.encode()).hexdigest()))
+    if payload.role == "employee":
+        emp_user, _ = ensure_demo_employee(db)
+        return set_login(request, response, db, emp_user)
+    demo_user = ensure_demo_user(db)
+    db.commit()
+    response.delete_cookie(COOKIE)
+    return account_payload(request, db, demo_user)
+
+
 @router.get("/me")
-def me(user=Depends(require_user)):
-    return {"username": user.username, "role": user.role}
+def me(request: Request, user=Depends(require_user), db=Depends(get_db)):
+    return account_payload(request, db, user)
 
 
 @router.post("/logout")

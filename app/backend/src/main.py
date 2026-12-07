@@ -42,6 +42,7 @@ def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_de
             seed_employees(db, settings)
             if settings.demo_mode:
                 auth.ensure_demo_user(db)
+                auth.ensure_demo_employee(db)
             else:
                 auth.disable_demo_user(db)
         estimator = pose_estimator or PoseEstimator(settings.landmark_model)
