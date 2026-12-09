@@ -41,11 +41,13 @@ function Line({
   value,
   negative,
   muted,
+  signed,
 }: {
   label: string;
-  value: number | undefined;
+  value: number | null | undefined;
   negative?: boolean;
   muted?: boolean;
+  signed?: boolean;
 }) {
   const amount = value ?? 0;
   if (amount === 0 && muted) return null;
@@ -54,7 +56,7 @@ function Line({
       <dt className="text-muted-foreground">{label}</dt>
       <dd className={cn('font-medium tabular-nums', negative && amount > 0 && 'text-destructive')}>
         {negative && amount > 0 ? '− ' : ''}
-        {formatVND(amount)}
+        {signed && amount > 0 ? '+' : ''}{formatVND(value)}
       </dd>
     </div>
   );
@@ -67,9 +69,10 @@ const TAX_METHOD_VN: Record<string, string> = {
   withholding_10pct_per_payment: 'Khấu trừ 10%',
 };
 
-export function PendingPayslipCard({
+export function PayrollComparisonCard({
   employeeName, contractType, month, paidHours, workedDays, hourlyRate, basePay,
-  gross, income, pendingShifts, reason,
+  expected, gross, delta, scheduledHours, contractSalary, income, pendingShifts, reason,
+  net, insurance, tax, otherDeduction, advance, balance, finalized,
 }: {
   employeeName: string;
   contractType: string;
@@ -78,20 +81,39 @@ export function PendingPayslipCard({
   workedDays?: number | null;
   hourlyRate?: number | null;
   basePay?: number | null;
+  expected: number | null;
   gross: number | null;
+  delta: number | null;
+  scheduledHours?: number;
+  contractSalary?: number | null;
   income?: PayrollIncomePreview | null;
   pendingShifts?: number | null;
   reason?: string;
+  net: number | null;
+  insurance?: number | null;
+  tax?: number | null;
+  otherDeduction?: number | null;
+  advance: number;
+  balance: number | null;
+  finalized: boolean;
 }) {
+  const baseDelta = basePay == null || expected == null ? null : basePay - expected;
   return (
-    <section aria-label="Chi tiết lương tạm tính" className="overflow-hidden rounded-2xl border bg-card">
+    <section aria-label="Chi tiết đối chiếu lương" className="overflow-hidden rounded-2xl border bg-card">
       <div className="space-y-1.5 bg-primary p-5 text-primary-foreground">
-        <h3 className="text-sm opacity-85">Chi tiết lương tạm tính · Kỳ {month}</h3>
+        <h3 className="text-sm opacity-85">Chi tiết đối chiếu · Kỳ {month}</h3>
         <p className="text-xl font-semibold">{employeeName}</p>
-        <p className="text-sm opacity-85">{formatContractType(contractType)} · Chưa có phiếu</p>
+        <p className="text-sm opacity-85">{formatContractType(contractType)} · {finalized ? 'Đã chốt kỳ' : 'Tạm tính theo công'}</p>
       </div>
       <div className="space-y-4 p-5">
         <dl className="divide-y">
+          {contractType === 'PT' && scheduledHours != null ? (
+            <div className="flex justify-between gap-4 py-2 text-sm">
+              <dt className="text-muted-foreground">Giờ theo lịch</dt>
+              <dd>{scheduledHours.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} giờ</dd>
+            </div>
+          ) : null}
+          {contractSalary != null ? <Line label="Lương hợp đồng cả kỳ" value={contractSalary} /> : null}
           {workedDays != null ? (
             <div className="flex justify-between gap-4 py-2 text-sm">
               <dt className="text-muted-foreground">Ngày làm đã ghi nhận</dt><dd>{workedDays} ngày</dd>
@@ -104,7 +126,9 @@ export function PendingPayslipCard({
             </div>
           ) : null}
           {hourlyRate != null ? <Line label="Đơn giá giờ" value={hourlyRate} /> : null}
-          {basePay != null ? <Line label="Tiền công đã ghi nhận" value={basePay} /> : null}
+          <Line label="Gross dự kiến" value={expected} />
+          <Line label="Lương cơ bản theo công" value={basePay} />
+          <Line label="Chênh lệch lương cơ bản theo giờ / công" value={baseDelta} signed />
           {income ? (
             <>
               <Line label="Tăng ca được duyệt" value={income.ot_pay} muted />
@@ -114,14 +138,21 @@ export function PendingPayslipCard({
             </>
           ) : null}
           <div className="flex justify-between gap-4 py-2 text-sm font-semibold">
-            <dt>Tổng thu nhập (Gross)</dt><dd className="tabular-nums">{formatVND(gross)}</dd>
+            <dt>Gross theo công</dt><dd className="tabular-nums">{formatVND(gross)}</dd>
           </div>
+          <Line label="Chênh lệch Gross" value={delta} signed />
         </dl>
         <div className="rounded-xl bg-muted/55 p-3 text-sm">
-          <p className="font-semibold">Thực lĩnh (Net) · Chưa có kết quả</p>
-          <p className="mt-1 text-muted-foreground">
-            {reason ?? 'Bảo hiểm, thuế và thực lĩnh sẽ hiện khi kỳ có phiếu lương cho nhân viên này.'}
-          </p>
+          <p className="font-semibold">Từ Gross đến thực lĩnh</p>
+          <dl className="divide-y">
+            <Line label="Bảo hiểm NLĐ" value={insurance} negative muted />
+            <Line label="Thuế TNCN" value={tax} negative muted />
+            <Line label="Khấu trừ khác" value={otherDeduction} negative muted />
+            <Line label="Thực lĩnh (Net)" value={net} />
+            <Line label="Đã chi tạm ứng" value={advance} negative muted />
+            <Line label="Còn phải trả" value={balance} />
+          </dl>
+          {reason ? <p className="mt-1 text-muted-foreground">{reason}</p> : null}
           {pendingShifts ? <p className="mt-1">{pendingShifts} ca chờ đối soát.</p> : null}
         </div>
       </div>

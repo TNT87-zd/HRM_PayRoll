@@ -52,11 +52,11 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
         con.add(UserEmployee(user_id=staff.id, employee_id=ft))
         con.commit()
 
-    def add_shift(eid, key, day, start, end, out=None, approved_ot=60):
+    def add_shift(eid, key, day, start, end, out=None, approved_ot=60, break_minutes=0):
         response = client.put('/api/hrm/shifts', json={
             'shift_id': key, 'employee_id': eid, 'branch_id': 'CN01',
             'start': f'{month}-{day}T{start}:00', 'end': f'{month}-{day}T{end}:00',
-            'approved_ot_minutes': approved_ot,
+            'approved_ot_minutes': approved_ot, 'break_minutes': break_minutes,
         })
         assert response.status_code == 200, response.text
         assert event(client, eid, 'IN', f'{month}-{day}T{start}:00', key).status_code == 200
@@ -68,7 +68,14 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
     add_shift(ft, 'ft-later', '16', '07:00', '15:00', '16T15:00')
     add_shift(other_ft, 'ft-missing', '02', '07:00', '15:00')
     add_shift(pt, 'pt-complete', '02', '07:00', '12:00', '02T12:00')
-    add_shift(pt, 'pt-missing', '03', '07:00', '12:00')
+    add_shift(pt, 'pt-missing', '03', '07:00', '12:00', break_minutes=30)
+
+    Clock.current = core.dt('2026-10-03T10:00:00')
+    current = client.get(payroll+'/planning').json()['work_pay_summary']
+    assert current['through_date'] == '2026-10-03'
+    pt_current = next(row for row in current['employees'] if row['employee_id'] == pt)
+    assert (pt_current['scheduled_hours'], pt_current['projected_gross'], pt_current['gross']) == (5, 150000, 150000)
+    Clock.current = core.dt('2026-10-14T20:00:00')
 
     ft_advance = f'{payroll}/advance/{ft}'
     assert client.post(ft_advance).status_code == 409
@@ -76,21 +83,23 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
     ft_rows = {row['employee_id']: row for row in before_run['employees']}
     assert (ft_rows[ft]['actual_base_pay'], ft_rows[ft]['paid_hours']) == (400000, 8)
     assert ft_rows[ft]['gross'] == 475000
-    assert ft_rows[ft]['gross_deductions'] == 49875
+    assert ft_rows[ft]['insurance'] == 1092000
+    assert ft_rows[ft]['net'] == 475000 - 1092000
+    assert ft_rows[ft]['employer_insurance'] == 2236000
     assert ft_rows[ft]['hourly_rate'] == 50000
     assert ft_rows[ft]['income']['ot_pay'] == 75000
-    assert ft_rows[ft]['projected_ft_pay'] == 11492000
-    assert ft_rows[ft]['projected_employee_insurance'] == 1092000
-    assert ft_rows[ft]['projected_employer_insurance'] == 2236000
-    assert ft_rows[taxable_ft]['projected_ft_pay'] == 45730000
-    assert ft_rows[taxable_ft]['projected_employee_insurance'] == 4200000
-    assert ft_rows[taxable_ft]['projected_employer_insurance'] == 8600000
-    assert ft_rows[taxable_ft]['projected_tax'] == 1530000
+    assert ft_rows[ft]['projected_gross'] == 4696774
+    assert ft_rows[ft]['projected_employer_cost'] == 4696774 + 2236000
+    assert ft_rows[taxable_ft]['projected_gross'] == 18064516
+    assert ft_rows[taxable_ft]['projected_employer_cost'] == 18064516 + 9675000
     assert (ft_rows[other_ft]['actual_base_pay'], ft_rows[other_ft]['pending_shift_count']) == (0, 1)
     assert ft_rows[unconfigured]['contract_salary'] is None and ft_rows[unconfigured]['actual_base_pay'] is None
+    assert ft_rows[unconfigured]['projected_employer_cost'] is None
     assert future_hire not in ft_rows
     assert ft_rows[pt]['contract_type'] == 'PT' and ft_rows[pt]['actual_base_pay'] == 150000
-    assert ft_rows[pt]['projected_ft_pay'] is None
+    assert (ft_rows[pt]['scheduled_hours'], ft_rows[pt]['projected_gross']) == (9.5, 285000)
+    assert ft_rows[pt]['projected_employer_cost'] == 285000 + 645000
+    assert ft_rows[pt]['employer_insurance'] == 645000
     assert client.get(payroll).status_code == 404
     assert ft_rows[pt]['gross'] == 150000
     Clock.current = core.dt('2026-10-20T22:00:00')
@@ -171,6 +180,11 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
     assert {r['employee_id']: r['gross'] for r in final_planning if r['gross'] is not None} == {
         r['employee_id']: r['gross'] for r in settled['rows']
     }
+    final_ft = next(row for row in final_planning if row['employee_id'] == ft)
+    assert final_ft['projected_gross'] == 10400000
+    assert final_ft['projected_employer_cost'] == 10400000 + row['employer_insurance']
+    assert final_ft['advance_paid'] == 855000
+    assert final_ft['net'] == row['net']
     assert client.get(payroll+'/export').content[:2] == b'PK'
 
 

@@ -191,7 +191,7 @@ def payroll_income(hours, metrics, rate, cfg, contract, adjustments, *, contract
 
 
 def calculate_employee(employee, metrics, contract, period, config=None, adjustments=None, *,
-                       allow_negative_net=False, ft_deduction_basis=None, pending_shifts=0):
+                       allow_negative_net=False, pending_shifts=0):
     """Monthly payroll from verified aggregate hours and the confirmed contract."""
     cfg=config or load_policy()
     validate_pay_period(contract, period, cfg)
@@ -242,7 +242,7 @@ def calculate_employee(employee, metrics, contract, period, config=None, adjustm
     # Căn cứ BH được xác nhận từ hợp đồng, không lấy tổng thu nhập.
     regular_supplements=dec(contract.get('insurance_fixed_supplements',0))
     if typ=='FT':
-        agreed_base=wage+regular_supplements if ft_deduction_basis is None else dec(ft_deduction_basis)
+        agreed_base=wage+regular_supplements
     else:
         if 'agreed_monthly_hours' not in contract: raise ValueError('PT cần agreed_monthly_hours theo hợp đồng')
         agreed_base=rate*dec(contract['agreed_monthly_hours'])+regular_supplements
@@ -262,8 +262,7 @@ def calculate_employee(employee, metrics, contract, period, config=None, adjustm
     # Tiền lương đêm toàn phần: phần cơ bản của giờ đêm + khoản thêm 30%.
     night_exempt=min(income['base_pay'],money(rate*h['regular_night_hours']))+income['night_extra_pay']
     exempt=income['ot_pay']+night_exempt+meal_exempt
-    taxable_pay=(money(dec(ft_deduction_basis)) if typ=='FT' and ft_deduction_basis is not None
-                 else max(0,gross-exempt))
+    taxable_pay=max(0,gross-exempt)
     dependents=integer(contract.get('dependents',0),'Số người phụ thuộc')
     deduction=money(dec(cfg['personal_deduction'])+dependents*dec(cfg['dependent_deduction']))
     long_contract=document=='labor' and (indefinite or duration>=3)

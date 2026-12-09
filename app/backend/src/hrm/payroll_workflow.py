@@ -108,82 +108,104 @@ def reviewed_shifts(employee_id, rows, cfg):
     return payable, pending
 
 
-def ft_pay_on_basis(employee, month, cfg, contract, *, gross=None):
-    """Apply the period's insurance and tax rules to a single pay basis."""
-    base_only = {**contract, 'meal_per_day': 0, 'fixed_allowance': 0,
-                 'attendance_bonus': 0, 'insurance_fixed_supplements': 0}
-    standard_hours = core.dec(cfg['standard_days']) * core.dec(cfg['hours_per_day'])
-    return core.calculate_employee(employee, {'regular_hours': standard_hours}, base_only,
-                                   month, cfg, allow_negative_net=True, ft_deduction_basis=gross)
-
-
-def ft_pay_projection(employee, month, cfg, contract):
-    row = ft_pay_on_basis(employee, month, cfg, contract)
-    return {
-        'projected_ft_pay': row['contract_salary'] + row['insurance'] + row['tax'],
-        'projected_employee_insurance': row['insurance'],
-        'projected_employer_insurance': row['employer_insurance'],
-        'projected_tax': row['tax'],
-    }
-
-
-def work_pay_summary(employees, rows, month, configuration, policy_error=None, *, snapshot=None):
+def work_pay_summary(employees, rows, shifts, month, configuration, policy_error=None, *,
+                     snapshot, through_date, month_end, advances):
     cfg = configuration['payroll_2026_policy'] if configuration else None
+    contracts = configuration['contracts'] if configuration else {}
     snapshot = snapshot or {}
     finalized = snapshot.get('status') == 'finalized'
-    final_gross = {row['employee_id']: row['gross'] for row in snapshot.get('rows', [])} if finalized else {}
     adjustments = snapshot.get('parameters', {}).get('adjustments', {})
     by_employee = defaultdict(list)
     for row in rows:
         by_employee[row['employee_id']].append(row)
+    scheduled = defaultdict(Decimal)
+    for shift in shifts:
+        seconds = (core.dt(shift['end']) - core.dt(shift['start'])).total_seconds()
+        minutes = max(0, core.dec(seconds) / 60 - shift['break_minutes'])
+        eid = shift['employee_id']
+        scheduled[eid] += minutes / 60
+
     result = []
+    income_keys = ('base_pay', 'ot_pay', 'night_extra_pay', 'allowance', 'bonus')
+    pay_keys = ('gross', 'net', 'insurance', 'tax', 'other_deduction', 'employer_insurance')
     for employee in employees:
         eid = employee['employee_id']
         typ = employee['contract_type']
-        rate_value = core.dec(employee['base_salary'] if typ == 'FT' else employee['hourly_rate'])
+        salary = employee.get('contract_salary' if finalized else 'base_salary')
+        rate_value = core.dec((salary if typ == 'FT' else employee.get('hourly_rate')) or 0)
+        planned_hours = scheduled.get(eid, 0)
+        projected_gross = None
+        if through_date and rate_value > 0:
+            if typ == 'FT':
+                projected_gross = core.money(rate_value * through_date.day / month_end.day)
+            else:
+                projected_gross = core.money(rate_value * planned_hours)
+        advance_paid = advances.get(eid, {}).get('paid_amount', 0)
         item = dict(employee_id=eid, full_name=employee['full_name'], contract_type=typ,
                     contract_salary=core.money(rate_value) if typ == 'FT' and rate_value > 0 else None,
-                    projected_ft_pay=None, projected_employee_insurance=None,
-                    projected_employer_insurance=None, projected_tax=None,
-                    actual_base_pay=None, gross=final_gross.get(eid), gross_deductions=None,
-                    paid_hours=None, worked_days=None, hourly_rate=None, income=None,
-                    pending_shift_count=None)
+                    projected_gross=projected_gross, projected_employer_cost=None,
+                    scheduled_hours=float(planned_hours),
+                    actual_base_pay=None, paid_hours=None, worked_days=None, hourly_rate=None,
+                    income=None, pending_shift_count=None, calculation_error=None,
+                    advance_paid=advance_paid, **dict.fromkeys(pay_keys))
         result.append(item)
-        if cfg is None:
+        if finalized:
+            item.update({key: employee.get(key) for key in pay_keys})
+            employer_insurance = employee.get('employer_insurance')
+            if employer_insurance is None and employee.get('employer_total_cost') is not None:
+                employer_insurance = employee['employer_total_cost'] - employee['gross']
+            if projected_gross is not None and employer_insurance is not None:
+                item['projected_employer_cost'] = projected_gross + employer_insurance
+            item.update(actual_base_pay=employee.get('base_pay'),
+                        paid_hours=employee.get('regular_paid_hours'), worked_days=employee.get('worked_days'),
+                        hourly_rate=employee.get('hourly_rate'), pending_shift_count=employee.get('pending_shift_count'),
+                        advance_paid=employee.get('advance_paid', advance_paid),
+                        income={key: employee.get(key) for key in income_keys})
             continue
-        payable, pending = reviewed_shifts(eid, by_employee[eid], cfg)
+        if not cfg or not through_date:
+            continue
+        contract = contracts.get(eid)
+        if projected_gross is not None and contract:
+            try:
+                # Monthly employer contributions use the agreed contract basis, independent of hours worked.
+                budget = core.calculate_employee(employee, {}, contract, month, cfg, allow_negative_net=True)
+            except ValueError:
+                pass  # A contract that needs review cannot supply a reliable employer contribution.
+            else:
+                item['projected_employer_cost'] = projected_gross + budget['employer_insurance']
+        employee_rows = by_employee[eid]
+        payable, pending = reviewed_shifts(eid, employee_rows, cfg)
         metrics = core.metrics_from_rows(eid, payable, cfg)
+        metrics['unpaid_workdays'] = len({row['work_date'] for row in employee_rows
+                                          if row['status'] in ('absent', 'unpaid_leave')})
         paid_hours = metrics['regular_hours'] + metrics['paid_leave_hours']
-        item.update(paid_hours=float(paid_hours), worked_days=metrics['worked_days'],
-                    pending_shift_count=pending)
+        item.update(paid_hours=float(paid_hours), worked_days=metrics['worked_days'], pending_shift_count=pending)
+        adjustment = adjustments.get(eid, {})
+        has_activity = bool(employee_rows or any(adjustment.values()) or advance_paid)
+        if not has_activity:
+            item.update(dict.fromkeys(pay_keys, 0))
         if rate_value <= 0:
+            if has_activity:
+                item['calculation_error'] = 'Chưa cấu hình mức lương của nhân viên cho kỳ này.'
             continue
         rate = core.hourly_wage(employee, cfg, {})
         item['hourly_rate'] = float(rate)
-        contract = configuration['contracts'].get(eid)
-        if not finalized:
-            if any(row['status'] in ('present', 'paid_leave') for row in payable):
-                income = core.payroll_income(metrics, metrics, rate, cfg, contract or {},
-                                             adjustments.get(eid, {}), contract_type=typ,
-                                             pending_shifts=pending)
-                item['gross'] = income['gross']
-                item['income'] = {key: income[key] for key in (
-                    'base_pay', 'ot_pay', 'night_extra_pay', 'allowance', 'bonus',
-                )}
-            else:
-                item['gross'] = 0
-        item['actual_base_pay'], _, _, _ = core.work_pay(metrics, rate)
-        if typ == 'FT' and contract:
-            try:
-                item.update(ft_pay_projection(employee, month, cfg, contract))
-                if item['gross'] is not None and item['gross'] > 0:
-                    gross_pay = ft_pay_on_basis(employee, month, cfg, contract, gross=item['gross'])
-                    item['gross_deductions'] = gross_pay['insurance'] + gross_pay['tax']
-            except ValueError:
-                # Leave the amount empty when the employee's contract requires review.
-                pass
+        if not has_activity:
+            item.update(actual_base_pay=0, income=dict.fromkeys(income_keys, 0))
+            continue
+        income = core.payroll_income(metrics, metrics, rate, cfg, contract or {}, adjustment,
+                                     contract_type=typ, pending_shifts=pending)
+        item.update(gross=income['gross'], actual_base_pay=income['base_pay'],
+                    income={key: income[key] for key in income_keys})
+        try:
+            pay = core.calculate_employee(employee, metrics, contract, month, cfg, adjustment,
+                                          allow_negative_net=typ == 'FT', pending_shifts=pending)
+        except ValueError as exc:
+            item['calculation_error'] = str(exc)
+        else:
+            item.update({key: pay[key] for key in pay_keys})
 
-    return dict(month=month, employees=result, policy_error=policy_error)
+    return dict(month=month, through_date=through_date, employees=result, policy_error=policy_error)
 
 
 def daily_earnings(employee_id, rows, cfg, rate, now):

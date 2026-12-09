@@ -476,23 +476,32 @@ def payroll_planning(month: str, u=Depends(user)):
             data = inputs(con, month)
             snapshot = get(con, 'payroll', month)
             year, number = map(int, month.split('-'))
-            month_end = date(year, number, monthrange(year, number)[1]).isoformat()
+            month_end = date(year, number, monthrange(year, number)[1])
+            now = datetime.now(core.VN)
+            cutoff_date = min(month_end, now.date())
+            finalized = snapshot and snapshot['status'] == 'finalized'
             hired = set(con.scalars(select(EmployeeRecord.employee_id)
-                                    .where(EmployeeRecord.hire_date <= month_end)))
+                                    .where(EmployeeRecord.hire_date <= cutoff_date.isoformat())))
             scheduled = {shift['employee_id'] for shift in data['shifts']}
             roster = [employee for employee in employees if employee['contract_type'] in ('FT', 'PT')
                       and ((employee['active'] and employee['employee_id'] in hired)
                            or employee['employee_id'] in scheduled)]
+            if finalized:
+                roster = snapshot['rows']
+            through_date = cutoff_date if cutoff_date.strftime('%Y-%m') == month else None
+            comparison = dict(snapshot=snapshot, through_date=through_date, month_end=month_end,
+                              advances=result['advances'])
+            shifts = [shift for shift in data['shifts'] if finalized or core.dt(shift['end']) <= now]
             try:
-                configuration = reports.configuration(con, month)
+                configuration = (snapshot.get('parameters') if finalized else None) or reports.configuration(con, month)
                 cfg = configuration['payroll_2026_policy']
                 if not cfg['supported_from'] <= month <= cfg['supported_until']:
                     raise ValueError('Chưa có chính sách lương công áp dụng cho kỳ này')
             except ValueError as exc:
-                result['work_pay_summary'] = workflow.work_pay_summary(roster, [], month, None, str(exc), snapshot=snapshot)
+                result['work_pay_summary'] = workflow.work_pay_summary(roster, [], shifts, month, None, str(exc), **comparison)
             else:
-                rows = workflow.attendance_rows(data, cutoff=datetime.now(core.VN))
-                result['work_pay_summary'] = workflow.work_pay_summary(roster, rows, month, configuration, snapshot=snapshot)
+                rows = snapshot.get('attendance', []) if finalized else workflow.attendance_rows(data, cutoff=now)
+                result['work_pay_summary'] = workflow.work_pay_summary(roster, rows, shifts, month, configuration, **comparison)
         return result
 
 
