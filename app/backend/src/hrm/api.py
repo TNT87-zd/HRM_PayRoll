@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
-from models import WorkflowAudit
+from models import Employee as EmployeeRecord, WorkflowAudit
 from hrm.store import settings
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
@@ -470,8 +470,30 @@ def payroll_planning(month: str, u=Depends(user)):
     with db() as con:
         employees = scope(u, records(con, 'employees'))
         advances = scope(u, list(workflow.month_advances(con, month).values()))
-        return {'estimates': workflow.historical_estimates(con, month, employees),
-                'advances': {row['employee_id']: row for row in advances}}
+        result = {'estimates': workflow.historical_estimates(con, month, employees),
+                  'advances': {row['employee_id']: row for row in advances}}
+        if u['role'] == 'hr':
+            data = inputs(con, month)
+            snapshot = get(con, 'payroll', month)
+            year, number = map(int, month.split('-'))
+            month_end = date(year, number, monthrange(year, number)[1]).isoformat()
+            hired = set(con.scalars(select(EmployeeRecord.employee_id)
+                                    .where(EmployeeRecord.hire_date <= month_end)))
+            scheduled = {shift['employee_id'] for shift in data['shifts']}
+            roster = [employee for employee in employees if employee['contract_type'] in ('FT', 'PT')
+                      and ((employee['active'] and employee['employee_id'] in hired)
+                           or employee['employee_id'] in scheduled)]
+            try:
+                configuration = reports.configuration(con, month)
+                cfg = configuration['payroll_2026_policy']
+                if not cfg['supported_from'] <= month <= cfg['supported_until']:
+                    raise ValueError('Chưa có chính sách lương công áp dụng cho kỳ này')
+            except ValueError as exc:
+                result['work_pay_summary'] = workflow.work_pay_summary(roster, [], month, None, str(exc), snapshot=snapshot)
+            else:
+                rows = workflow.attendance_rows(data, cutoff=datetime.now(core.VN))
+                result['work_pay_summary'] = workflow.work_pay_summary(roster, rows, month, configuration, snapshot=snapshot)
+        return result
 
 
 @router.get('/self')
@@ -614,7 +636,10 @@ def calculate(month: str,body: Run,u=Depends(hr)):
                 advance = advances.get(eid, {})
                 if not grouped.get(eid) and not advance.get('paid_amount'):
                     raise ValueError('Chưa có ca đã kết thúc trong kỳ cho nhân viên này')
-                pays.append(workflow.employee_pay(employees[eid], grouped.get(eid, []), month, params, advance))
+                row = workflow.employee_pay(employees[eid], grouped.get(eid, []), month, params, advance)
+                pays.append(row)
+                if row['net'] < 0:
+                    errors[eid] = 'Thực lĩnh âm do khấu trừ vượt thu nhập; đối chiếu công và hồ sơ bảo hiểm trước khi chốt.'
             except ValueError as ex:
                 errors[eid] = str(ex)
         pays.sort(key=lambda row: row['employee_id'])
@@ -647,6 +672,9 @@ def finalize(month: str,body: Close,u=Depends(hr)):
             raise HTTPException(409, 'Hãy tính lại cả kỳ trước khi chốt')
         if p.get('errors'):
             raise HTTPException(409, 'Còn nhân viên có lỗi tính lương. Xem chi tiết từng hồ sơ.')
+        if any(row['contract_type']=='PT' and (row['net']!=row['gross'] or row.get('insurance') or row.get('tax'))
+               for row in p['rows']):
+            raise HTTPException(409, 'Bản nháp còn khấu trừ lương PT. Hãy tính lại cả kỳ trước khi chốt.')
         now = datetime.now(core.VN)
         year, number = map(int, month.split('-'))
         if now.date() < date(year, number, monthrange(year, number)[1]):

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Banknote,
@@ -28,7 +28,9 @@ import { Label, Textarea } from '@/components/ui/form-controls';
 import { Modal } from '@/components/ui/modal';
 import { Card, StatCard } from '@/components/stat-card';
 import { Avatar } from '@/components/avatar';
-import { PayslipCard, type PayrollSlipData } from '@/components/payslip-card';
+import {
+  PayslipCard, PendingPayslipCard, type PayrollIncomePreview, type PayrollSlipData,
+} from '@/components/payslip-card';
 import { Pill, WorkflowStatusPill } from '@/components/status-pill';
 import { buttonVariants } from '@/components/ui/button';
 import { formatContractType } from '@/lib/constants';
@@ -39,7 +41,27 @@ type PayrollRow = PayrollSlipData & {
   employee_id: string;
   full_name: string;
   contract_type: 'FT' | 'PT';
+  employer_insurance?: number;
   employer_total_cost?: number;
+  contract_salary?: number | null;
+};
+
+type WorkPayRow = {
+  employee_id: string;
+  full_name: string;
+  contract_type: 'FT' | 'PT';
+  contract_salary: number | null;
+  projected_ft_pay: number | null;
+  projected_employee_insurance?: number | null;
+  projected_tax?: number | null;
+  actual_base_pay: number | null;
+  gross: number | null;
+  gross_deductions?: number | null;
+  hourly_rate?: number | null;
+  income?: PayrollIncomePreview | null;
+  paid_hours: number | null;
+  worked_days: number | null;
+  pending_shift_count: number | null;
 };
 
 type PayrollSnapshot = {
@@ -56,14 +78,16 @@ type PayrollSnapshot = {
   finalized_by?: string;
 };
 
+type PayrollEmployee = {
+  employee_id: string;
+  full_name: string;
+  contract_type: 'FT' | 'PT';
+  active: boolean;
+};
+
 type PlanningResponse = {
-  estimates: {
-    employee_id: string;
-    full_name: string;
-    contract_type: string;
-    estimated_gross?: number;
-    estimated_net?: number;
-  }[];
+  estimates: Record<string, { amount: number; months: string[] }>;
+  work_pay_summary?: { month: string; employees: WorkPayRow[]; policy_error: string | null };
   advances: Record<
     string,
     {
@@ -97,13 +121,16 @@ export function PayrollPage() {
 
   const [snapshot, setSnapshot] = useState<PayrollSnapshot | null>(null);
   const [planning, setPlanning] = useState<PlanningResponse | null>(null);
+  const [employees, setEmployees] = useState<PayrollEmployee[]>([]);
   const [history, setHistory] = useState<RunHistoryItem[]>([]);
   const [selectedEmpId, setSelectedEmpId] = useState('');
+  const [contractFilter, setContractFilter] = useState<'' | 'FT' | 'PT'>('');
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const loadController = useRef<AbortController | null>(null);
 
   // Calculate Modal
   const [calcOpen, setCalcOpen] = useState(false);
@@ -129,15 +156,20 @@ export function PayrollPage() {
   const [payError, setPayError] = useState('');
 
   const loadData = useCallback(
-    async (signal?: AbortSignal) => {
+    async () => {
+      loadController.current?.abort();
+      const controller = new AbortController();
+      loadController.current = controller;
+      const { signal } = controller;
       setLoading(true);
       setError('');
       try {
-        const [planData, histData, payrollData] = await Promise.all([
+        const [planData, employeeData, histData, payrollData] = await Promise.all([
           requestJSON<PlanningResponse>(
             `/api/hrm/payroll/${encodeURIComponent(month)}/planning`,
             { signal },
           ),
+          requestJSON<PayrollEmployee[]>('/api/hrm/employees', { signal }),
           requestJSON<RunHistoryItem[]>(
             `/api/hrm/payroll/${encodeURIComponent(month)}/history`,
             { signal },
@@ -149,7 +181,9 @@ export function PayrollPage() {
             throw err;
           }),
         ]);
+        if (signal?.aborted) return;
         setPlanning(planData);
+        setEmployees(employeeData);
         setHistory(histData);
         setSnapshot(payrollData);
         if (payrollData?.rows.length) {
@@ -169,9 +203,8 @@ export function PayrollPage() {
   );
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadData(controller.signal);
-    return () => controller.abort();
+    void loadData();
+    return () => loadController.current?.abort();
   }, [loadData]);
 
   async function runCalculate(event: FormEvent<HTMLFormElement>) {
@@ -289,22 +322,118 @@ export function PayrollPage() {
     }
   }
 
-  const rows = snapshot?.rows ?? [];
+  const rows = snapshot?.month === month ? snapshot.rows : [];
   const totalNet = rows.reduce((s, r) => s + r.net, 0);
-  const totalGross = rows.reduce((s, r) => s + r.gross, 0);
-  const totalEmployerCost = rows.reduce(
-    (s, r) => s + (r.employer_total_cost ?? r.gross),
-    0,
-  );
-  const selectedRow = rows.find((r) => r.employee_id === selectedEmpId) ?? rows[0] ?? null;
   const errorEntries = Object.entries(snapshot?.errors ?? {});
-  const isFinalized = snapshot?.status === 'finalized';
+  const workSummary = planning?.work_pay_summary?.month === month ? planning.work_pay_summary : null;
+  const isFinalized = snapshot?.month === month && snapshot.status === 'finalized';
+  useEffect(() => {
+    if (loading || busy) return;
+    const controller = new AbortController();
+    let refreshing = false;
+    async function refreshGross() {
+      if (refreshing || document.hidden) return;
+      refreshing = true;
+      const currentLoad = loadController.current;
+      try {
+        const next = await requestJSON<PlanningResponse>(
+          `/api/hrm/payroll/${encodeURIComponent(month)}/planning`,
+          { signal: controller.signal },
+        );
+        if (!controller.signal.aborted && currentLoad === loadController.current) setPlanning(next);
+      } catch {
+        // Keep the last successful figures until the next refresh.
+      } finally {
+        refreshing = false;
+      }
+    }
+    const timer = window.setInterval(() => void refreshGross(), 5000);
+    window.addEventListener('focus', refreshGross);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshGross);
+    };
+  }, [month, loading, busy]);
+  const workByEmployee = new Map(workSummary?.employees.map((row) => [row.employee_id, row]));
+  const slipsByEmployee = new Map(rows.map((row) => [row.employee_id, row]));
+  const tableEmployees = new Map<string, PayrollRow | WorkPayRow>(workByEmployee);
+  for (const row of rows) tableEmployees.set(row.employee_id, row);
+  const payrollEmployees = [...tableEmployees.values()].map((employee) => {
+    const slip = slipsByEmployee.get(employee.employee_id);
+    const work = workByEmployee.get(employee.employee_id);
+    const expected = employee.contract_type === 'FT'
+      ? slip?.contract_salary ?? work?.contract_salary ?? null
+      : slip?.net ?? null;
+    const gross = isFinalized ? slip?.gross ?? null : work?.gross ?? slip?.gross ?? null;
+    return { ...employee, slip, work, expected, gross };
+  });
+  const grossValues = payrollEmployees.map((employee) => employee.gross).filter((gross) => gross !== null);
+  const totalGross = grossValues.length ? grossValues.reduce((sum, gross) => sum + gross, 0) : null;
+  const projectedDeductions = workSummary?.employees.reduce((total, employee) => {
+    if (employee.contract_type !== 'FT') return total;
+    const { projected_employee_insurance: insurance, projected_tax: tax } = employee;
+    if (insurance == null || tax == null) {
+      total.missing += 1;
+    } else {
+      total.amount += insurance + tax;
+      total.count += 1;
+    }
+    return total;
+  }, { amount: 0, count: 0, missing: 0 });
+  const projectedDeductionsAmount = projectedDeductions && (projectedDeductions.count || !projectedDeductions.missing)
+    ? projectedDeductions.amount
+    : null;
+  const totalUnitCost = totalGross === null || projectedDeductionsAmount === null
+    ? null
+    : totalGross + projectedDeductionsAmount;
+  const actualDeductions = payrollEmployees.reduce((total, { contract_type, gross, work }) => {
+    if (contract_type !== 'FT' || gross === 0) return total;
+    if (gross == null || work?.gross_deductions == null) {
+      total.missing += 1;
+    } else {
+      total.amount += work.gross_deductions;
+    }
+    return total;
+  }, { amount: 0, missing: 0 });
+  const actualUnitCost = totalGross === null || actualDeductions.missing
+    ? null
+    : totalGross + actualDeductions.amount;
+  const actualNet = isFinalized ? totalNet
+    : totalGross === null || actualDeductions.missing ? null
+    : totalGross - actualDeductions.amount;
+  const expectedTotals = payrollEmployees.reduce((totals, employee) => {
+    const isFT = employee.contract_type === 'FT';
+    const amount = isFT ? employee.work?.projected_ft_pay ?? null : employee.expected;
+    if (amount === null) {
+      totals.missing += 1;
+      if (isFT) totals.missingFT += 1;
+    } else {
+      totals.all = (totals.all ?? 0) + amount;
+      if (isFT) totals.ft = (totals.ft ?? 0) + amount;
+    }
+    return totals;
+  }, { all: null as number | null, ft: null as number | null, missing: 0, missingFT: 0 });
+  const visibleEmployees = payrollEmployees.filter(
+    (employee) => !contractFilter || employee.contract_type === contractFilter,
+  );
+  const selectedEmployee = visibleEmployees.find((row) => row.employee_id === selectedEmpId)
+    ?? visibleEmployees[0];
+  const selectedRow = selectedEmployee ? slipsByEmployee.get(selectedEmployee.employee_id) : undefined;
+  const employeeNames = new Map(employees.map((employee) => [employee.employee_id, employee.full_name]));
+  const activeEmployees = employees.filter((employee) => employee.active);
+  const advanceEmployees = employees.filter(
+    (employee) => (employee.active && employee.contract_type === 'FT') || planning?.advances[employee.employee_id],
+  );
 
   const currentAdj = adjustments[adjEmpId] ?? {
     allowance: 0,
     bonus: 0,
     other_deduction: 0,
   };
+  const selectedAdjustmentIsFT = activeEmployees.some(
+    (employee) => employee.employee_id === adjEmpId && employee.contract_type === 'FT',
+  );
 
   return (
     <div className="space-y-5">
@@ -327,7 +456,7 @@ export function PayrollPage() {
             {!isFinalized ? (
               <Button
                 onClick={() => {
-                  const defaultEmp = planning?.estimates[0]?.employee_id ?? '';
+                  const defaultEmp = activeEmployees[0]?.employee_id ?? '';
                   setAdjEmpId(defaultEmp);
                   setCalcError('');
                   setCalcOpen(true);
@@ -357,27 +486,69 @@ export function PayrollPage() {
       {message ? <StatusNotice>{message}</StatusNotice> : null}
       {error ? <ErrorNotice message={error} retry={() => void loadData()} /> : null}
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
         <StatCard
-          label="Tổng thực lĩnh (Net)"
-          value={snapshot ? formatVND(totalNet) : '—'}
-          hint={`${rows.length} phiếu lương trong kỳ`}
+          label="Tổng lương dự kiến FT"
+          value={formatVND(expectedTotals.ft)}
+          hint={expectedTotals.missingFT
+            ? `Chưa gồm ${expectedTotals.missingFT} hồ sơ FT thiếu số dự kiến`
+            : 'Lương hợp đồng + BH NLĐ + thuế dự kiến'}
+          icon={Calculator}
+          tone="info"
+        />
+        <StatCard
+          label="Tổng lương dự kiến FT + PT"
+          value={formatVND(expectedTotals.all)}
+          hint={expectedTotals.missing
+            ? `Chưa gồm ${expectedTotals.missing} hồ sơ thiếu mức dự kiến`
+            : 'Dự kiến FT + thực lĩnh PT'}
+          icon={Calculator}
+          tone="primary"
+        />
+        <StatCard
+          label="Tổng thực lĩnh thực tế (Net)"
+          value={formatVND(actualNet)}
+          hint={isFinalized
+            ? `Theo ${rows.length} phiếu lương đã chốt`
+            : actualDeductions.missing
+              ? `Chưa đủ dữ liệu tính theo Gross của ${actualDeductions.missing} FT`
+              : 'Tạm tính: Gross trừ BH và thuế theo Gross từng FT'}
           icon={Wallet}
           tone="primary"
         />
         <StatCard
           label="Tổng thu nhập (Gross)"
-          value={snapshot ? formatVND(totalGross) : '—'}
-          hint="Bao gồm OT, ăn ca & chuyên cần"
+          value={formatVND(totalGross)}
+          hint={isFinalized ? 'Theo bảng lương đã chốt' : 'Tạm tính · tự cập nhật mỗi 5 giây'}
           icon={Banknote}
           tone="info"
         />
         <StatCard
           label="Tổng chi phí đơn vị"
-          value={snapshot ? formatVND(totalEmployerCost) : '—'}
-          hint="Gross + BHXH/BHYT/BHTN doanh nghiệp"
+          value={formatVND(totalUnitCost)}
+          hint={projectedDeductions?.missing
+            ? `Gross + chi phí dự kiến · Thiếu dữ liệu của ${projectedDeductions.missing} FT`
+            : 'Gross toàn bộ + tổng chi phí dự kiến'}
           icon={Coins}
           tone="warning"
+        />
+        <StatCard
+          label="Tổng chi phí đơn vị thực tế"
+          value={formatVND(actualUnitCost)}
+          hint={actualDeductions.missing
+            ? `Chưa đủ dữ liệu tính theo Gross của ${actualDeductions.missing} FT`
+            : 'Gross toàn bộ + BH NLĐ và thuế TNCN tính theo Gross từng FT'}
+          icon={Coins}
+          tone="warning"
+        />
+        <StatCard
+          label="Tổng chi phí dự kiến"
+          value={formatVND(projectedDeductionsAmount)}
+          hint={projectedDeductions?.missing
+            ? `BH NLĐ + thuế TNCN · Thiếu dữ liệu của ${projectedDeductions.missing} FT`
+            : 'BH NLĐ + thuế TNCN theo lương hợp đồng FT'}
+          icon={Coins}
+          tone="info"
         />
         <StatCard
           label="Trạng thái kỳ lương"
@@ -448,7 +619,7 @@ export function PayrollPage() {
         <div className="space-y-4">
           {errorEntries.length > 0 ? (
             <Card
-              title="Cảnh báo hồ sơ chưa tính được lương"
+              title="Hồ sơ lương cần đối soát"
               description="Cần khắc phục các lỗi công hoặc hợp đồng dưới đây trước khi chốt quyết toán."
               className="border-warning/40 bg-warning/10"
             >
@@ -461,8 +632,7 @@ export function PayrollPage() {
                     />
                     <span>
                       <strong className="font-semibold">
-                        {planning?.estimates.find((e) => e.employee_id === eid)?.full_name ??
-                          'Nhân viên'}
+                        {employeeNames.get(eid) ?? eid}
                         :
                       </strong>{' '}
                       {errText}
@@ -473,13 +643,15 @@ export function PayrollPage() {
             </Card>
           ) : null}
 
-          {!snapshot || rows.length === 0 ? (
+          {rows.length === 0 ? (
             <EmptyState
-              title={`Chưa có bảng lương được tính cho kỳ ${month}`}
+              title={snapshot
+                ? `Lần tính đã lưu chưa tạo được phiếu lương cho kỳ ${month}`
+                : `Chưa có bảng lương được tính cho kỳ ${month}`}
               action={
                 <Button
                   onClick={() => {
-                    setAdjEmpId(planning?.estimates[0]?.employee_id ?? '');
+                    setAdjEmpId(activeEmployees[0]?.employee_id ?? '');
                     setCalcOpen(true);
                   }}
                 >
@@ -489,20 +661,41 @@ export function PayrollPage() {
               }
             >
               <p>
-                Bấm Chạy tính lương để tổng hợp toàn bộ ca đã kết thúc, phụ cấp ăn ca, thưởng chuyên
-                cần, bảo hiểm và thuế TNCN 2026.
+                {snapshot && errorEntries.length > 0
+                  ? 'Đối chiếu các hồ sơ được cảnh báo ở trên trước khi tính lại.'
+                  : 'Bấm Chạy tính lương để tổng hợp công và các khoản lương trong kỳ.'}
               </p>
             </EmptyState>
-          ) : (
+          ) : null}
+          {tableEmployees.size > 0 ? (
             <div className="grid gap-4 lg:grid-cols-12">
-              <div className="overflow-hidden rounded-2xl border bg-card lg:col-span-7">
+              <div className="min-w-0 overflow-hidden rounded-2xl border bg-card lg:col-span-8">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+                  <h2 className="font-semibold">Bảng lương nhân viên</h2>
+                  <label className="flex items-center gap-2 text-sm">
+                    Lọc
+                    <select
+                      aria-label="Lọc theo loại hợp đồng"
+                      value={contractFilter}
+                      onChange={(e) => setContractFilter(e.target.value as '' | 'FT' | 'PT')}
+                      className="h-9 rounded-lg border border-input bg-card px-3"
+                    >
+                      <option value="">Tất cả</option>
+                      <option value="FT">FT</option>
+                      <option value="PT">PT</option>
+                    </select>
+                  </label>
+                </div>
+                {workSummary?.policy_error ? (
+                  <p role="status" className="px-4 py-2 text-sm text-muted-foreground">{workSummary.policy_error}</p>
+                ) : null}
                 <div
                   className="w-full overflow-x-auto"
                   role="region"
                   aria-label={`Bảng lương kỳ ${month}`}
                   tabIndex={0}
                 >
-                  <table className="w-full min-w-[560px] border-collapse text-left text-sm">
+                  <table className="w-full min-w-[680px] border-collapse text-left text-sm">
                     <caption className="visually-hidden">Bảng tổng hợp lương nhân viên</caption>
                     <thead>
                       <tr className="border-b bg-muted/45 text-xs text-muted-foreground">
@@ -516,7 +709,11 @@ export function PayrollPage() {
                           Gross
                         </th>
                         <th scope="col" className="px-3 py-3 text-right font-semibold">
-                          Thực lĩnh (Net)
+                          Lương dự kiến theo hợp đồng
+                        </th>
+                        <th scope="col" className="px-3 py-3 text-right font-semibold">
+                          Lương công thực tế
+                          <span className="block font-normal">Thực lĩnh (Net)</span>
                         </th>
                         <th scope="col" className="px-4 py-3 font-semibold">
                           Trạng thái
@@ -524,8 +721,12 @@ export function PayrollPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {rows.map((r) => {
-                        const active = selectedRow?.employee_id === r.employee_id;
+                      {visibleEmployees.map((r) => {
+                        const { slip, work, expected } = r;
+                        const active = selectedEmployee?.employee_id === r.employee_id;
+                        const actual = slip?.net;
+                        const hours = slip?.regular_paid_hours ?? work?.paid_hours;
+                        const days = slip?.worked_days ?? work?.worked_days;
                         return (
                           <tr
                             key={r.employee_id}
@@ -547,68 +748,102 @@ export function PayrollPage() {
                                     {r.full_name}
                                   </span>
                                   <span className="block text-xs text-muted-foreground">
-                                    {formatContractType(r.contract_type)}
+                                    {r.employee_id} · {formatContractType(r.contract_type)}
                                   </span>
                                 </span>
                               </button>
                             </td>
                             <td className="px-3 py-3 text-right text-xs tabular-nums">
                               <span className="block font-medium">
-                                {r.worked_days ?? 0} ngày
+                                {days == null ? '—' : `${days} ngày`}
                               </span>
                               <span className="text-muted-foreground">
-                                {(r.regular_paid_hours ?? 0).toFixed(1)}h
+                                {hours == null ? '—' : `${hours.toFixed(2)}h`}
                               </span>
                             </td>
                             <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
                               {formatVND(r.gross)}
                             </td>
-                            <td className="px-3 py-3 text-right font-semibold tabular-nums">
-                              {formatVND(r.net)}
+                            <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">
+                              {formatVND(expected)}
+                            </td>
+                            <td className={cn('px-3 py-3 text-right font-semibold tabular-nums', (actual ?? 0) < 0 && 'text-destructive')}>
+                              <span className="whitespace-nowrap">{formatVND(actual)}</span>
+                              {actual == null && work?.actual_base_pay != null ? (
+                                <small className="block font-normal text-muted-foreground">
+                                  Công đã ghi nhận {formatVND(work.actual_base_pay)}
+                                </small>
+                              ) : null}
                             </td>
                             <td className="px-4 py-3">
-                              <WorkflowStatusPill status={snapshot.status} />
+                              {(actual ?? 0) < 0 ? <Pill tone="warning">Cần đối soát</Pill>
+                                : slip ? <WorkflowStatusPill status={snapshot?.status ?? 'draft'} />
+                                  : <span className="text-xs text-muted-foreground">Chưa có phiếu</span>}
+                              {work?.pending_shift_count ? (
+                                <small className="block text-muted-foreground">{work.pending_shift_count} ca chờ đối soát</small>
+                              ) : null}
                             </td>
                           </tr>
                         );
                       })}
+                      {!visibleEmployees.length ? (
+                        <tr><td colSpan={6} className="px-4 py-6 text-center text-muted-foreground">Không có nhân viên phù hợp với bộ lọc.</td></tr>
+                      ) : null}
                     </tbody>
                   </table>
                 </div>
               </div>
 
-              <div className="lg:col-span-5">
-                {selectedRow ? (
+              <div className="min-w-0 lg:col-span-4">
+                {selectedEmployee ? (
                   <div className="lg:sticky lg:top-6">
-                    <PayslipCard slip={selectedRow} month={month} status={snapshot.status} />
+                    {selectedRow ? (
+                      <PayslipCard slip={selectedRow} month={month} status={snapshot?.status} />
+                    ) : (
+                      <PendingPayslipCard
+                        employeeName={selectedEmployee.full_name}
+                        contractType={selectedEmployee.contract_type}
+                        month={month}
+                        paidHours={selectedEmployee.work?.paid_hours}
+                        workedDays={selectedEmployee.work?.worked_days}
+                        hourlyRate={selectedEmployee.work?.hourly_rate}
+                        basePay={selectedEmployee.work?.actual_base_pay}
+                        gross={selectedEmployee.gross}
+                        income={selectedEmployee.work?.income}
+                        pendingShifts={selectedEmployee.work?.pending_shift_count}
+                        reason={snapshot?.errors?.[selectedEmployee.employee_id] ?? workSummary?.policy_error ?? undefined}
+                      />
+                    )}
                   </div>
                 ) : null}
               </div>
             </div>
-          )}
+          ) : null}
         </div>
       ) : tab === 'advance' ? (
         <Card
           title="Dự toán chi phí & Tạm ứng lương giữa kỳ (từ ngày 15)"
           description="Tính lương tích lũy thực tế đến hết ngày 15 của kỳ và ghi nhận số tiền đã tạm ứng cho nhân viên."
         >
-          {!planning?.estimates.length ? (
-            <EmptyState title="Chưa có danh sách nhân viên trong kỳ">
-              <p>Thêm hồ sơ nhân sự đang làm việc để lập dự toán và tính tạm ứng.</p>
+          {advanceEmployees.length === 0 ? (
+            <EmptyState title="Chưa có nhân viên FT đủ điều kiện hiển thị">
+              <p>Dự toán và tạm ứng giữa kỳ áp dụng cho nhân viên FT.</p>
             </EmptyState>
           ) : (
             <DataTable
               caption="Bảng dự toán và tạm ứng lương"
               headings={[
                 'Nhân viên',
+                'Ước lượng lương công',
                 'Lương tích lũy đến 15',
                 'Mức đề xuất tạm ứng',
                 'Đã chi tạm ứng',
                 'Thao tác',
               ]}
             >
-              {planning.estimates.map((est) => {
-                const adv = planning.advances[est.employee_id];
+              {advanceEmployees.map((est) => {
+                const adv = planning?.advances[est.employee_id];
+                const estimate = planning?.estimates[est.employee_id];
                 return (
                   <tr key={est.employee_id} className="hover:bg-muted/35">
                     <td className="px-4 py-3">
@@ -616,6 +851,9 @@ export function PayrollPage() {
                       <small className="text-xs text-muted-foreground">
                         {formatContractType(est.contract_type)}
                       </small>
+                    </td>
+                    <td className="px-4 py-3 tabular-nums">
+                      {estimate ? formatVND(estimate.amount) : '—'}
                     </td>
                     <td className="px-4 py-3 tabular-nums">
                       {adv ? formatVND(adv.accrued) : 'Chưa tính'}
@@ -695,9 +933,7 @@ export function PayrollPage() {
                   </td>
                   <td className="px-4 py-3 text-xs">
                     {item.selected_employee_id
-                      ? (planning?.estimates.find(
-                          (e) => e.employee_id === item.selected_employee_id,
-                        )?.full_name ?? 'Cá nhân')
+                      ? (employeeNames.get(item.selected_employee_id) ?? item.selected_employee_id)
                       : 'Toàn bộ kỳ'}
                   </td>
                   <td className="px-4 py-3 font-semibold tabular-nums">
@@ -733,7 +969,7 @@ export function PayrollPage() {
           <fieldset disabled={busy} className="space-y-4">
             <legend className="visually-hidden">Tham số chạy tính lương</legend>
 
-            {planning?.estimates.length ? (
+            {activeEmployees.length > 0 ? (
               <div className="space-y-3 rounded-2xl border bg-muted/35 p-4">
                 <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   <SlidersHorizontal className="size-3.5" aria-hidden="true" />
@@ -747,7 +983,7 @@ export function PayrollPage() {
                     onChange={(e) => setAdjEmpId(e.target.value)}
                     className="h-9 w-full rounded-lg border border-input bg-card px-3 text-sm"
                   >
-                    {planning.estimates.map((e) => (
+                    {activeEmployees.map((e) => (
                       <option key={e.employee_id} value={e.employee_id}>
                         {e.full_name} ({formatContractType(e.contract_type)})
                       </option>
@@ -782,22 +1018,24 @@ export function PayrollPage() {
                         }))
                       }
                     />
-                    <Field
-                      label="Khấu trừ khác (₫)"
-                      type="number"
-                      min={0}
-                      step={50000}
-                      value={String(currentAdj.other_deduction)}
-                      onChange={(e) =>
-                        setAdjustments((prev) => ({
-                          ...prev,
-                          [adjEmpId]: {
-                            ...currentAdj,
-                            other_deduction: Number(e.target.value) || 0,
-                          },
-                        }))
-                      }
-                    />
+                    {selectedAdjustmentIsFT ? (
+                      <Field
+                        label="Khấu trừ khác (₫)"
+                        type="number"
+                        min={0}
+                        step={50000}
+                        value={String(currentAdj.other_deduction)}
+                        onChange={(e) =>
+                          setAdjustments((prev) => ({
+                            ...prev,
+                            [adjEmpId]: {
+                              ...currentAdj,
+                              other_deduction: Number(e.target.value) || 0,
+                            },
+                          }))
+                        }
+                      />
+                    ) : null}
                   </div>
                 ) : null}
               </div>

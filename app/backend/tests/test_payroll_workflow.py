@@ -1,5 +1,7 @@
 from datetime import datetime
 
+from pytest import raises
+
 from test_enrollment import env, profile
 from test_hrm_integration import event
 
@@ -24,6 +26,9 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
     monkeypatch.setattr(api, 'datetime', Clock)
     ft = profile(client, base_salary=10400000).json()['employee_id']
     other_ft = profile(client).json()['employee_id']
+    taxable_ft = profile(client, base_salary=40000000, hire_date='2026-10-01').json()['employee_id']
+    unconfigured = profile(client, base_salary=None, hire_date='2026-10-01').json()['employee_id']
+    future_hire = profile(client, hire_date='2026-11-01').json()['employee_id']
     pt = profile(client, contract_type='PT', primary_shift='PT_AM', base_salary=None,
                  hourly_rate=30000).json()['employee_id']
     contract = dict(resident=True, nationality='VN', document_type='labor', duration_months=12,
@@ -31,7 +36,10 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
     with app.state.session_factory() as con:
         store.put(con, 'payroll_config', month, {
             'payroll_2026_policy': core.load_policy(),
-            'contracts': {ft: contract, other_ft: contract, pt: {**contract, 'agreed_monthly_hours': 30}},
+            'contracts': {
+                ft: contract, other_ft: contract, pt: {**contract, 'agreed_monthly_hours': 100},
+                taxable_ft: {**contract, 'fixed_allowance': 5000000, 'insurance_fixed_supplements': 5000000},
+            },
         })
         for previous, amount in [('2026-08', 9600000), ('2026-09', 10000000)]:
             store.put(con, 'payroll', previous, {
@@ -64,6 +72,27 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
 
     ft_advance = f'{payroll}/advance/{ft}'
     assert client.post(ft_advance).status_code == 409
+    before_run = client.get(payroll+'/planning').json()['work_pay_summary']
+    ft_rows = {row['employee_id']: row for row in before_run['employees']}
+    assert (ft_rows[ft]['actual_base_pay'], ft_rows[ft]['paid_hours']) == (400000, 8)
+    assert ft_rows[ft]['gross'] == 475000
+    assert ft_rows[ft]['gross_deductions'] == 49875
+    assert ft_rows[ft]['hourly_rate'] == 50000
+    assert ft_rows[ft]['income']['ot_pay'] == 75000
+    assert ft_rows[ft]['projected_ft_pay'] == 11492000
+    assert ft_rows[ft]['projected_employee_insurance'] == 1092000
+    assert ft_rows[ft]['projected_employer_insurance'] == 2236000
+    assert ft_rows[taxable_ft]['projected_ft_pay'] == 45730000
+    assert ft_rows[taxable_ft]['projected_employee_insurance'] == 4200000
+    assert ft_rows[taxable_ft]['projected_employer_insurance'] == 8600000
+    assert ft_rows[taxable_ft]['projected_tax'] == 1530000
+    assert (ft_rows[other_ft]['actual_base_pay'], ft_rows[other_ft]['pending_shift_count']) == (0, 1)
+    assert ft_rows[unconfigured]['contract_salary'] is None and ft_rows[unconfigured]['actual_base_pay'] is None
+    assert future_hire not in ft_rows
+    assert ft_rows[pt]['contract_type'] == 'PT' and ft_rows[pt]['actual_base_pay'] == 150000
+    assert ft_rows[pt]['projected_ft_pay'] is None
+    assert client.get(payroll).status_code == 404
+    assert ft_rows[pt]['gross'] == 150000
     Clock.current = core.dt('2026-10-20T22:00:00')
     attendance = client.get('/api/hrm/attendance', params={'month': month, 'contract_type': 'PT', 'q': pt}).json()
     assert [(row['contract_type'], row['status']) for row in attendance] == [('PT', 'present'), ('PT', 'incomplete')]
@@ -79,6 +108,8 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
     row, = individual['rows']
     assert row['employee_id'] == pt
     assert (row['base_pay'], row['paid_days'], row['pending_shift_count']) == (150000, 0.625, 1)
+    assert (row['gross'], row['insurance'], row['tax'], row['net']) == (150000, 0, 0, 150000)
+    assert row['employer_insurance'] == 645000
     next_individual = calculate(employee_id=ft)
     assert next_individual['selected_employee_id'] == ft
     assert set(r['employee_id'] for r in next_individual['rows']) == {ft, pt}
@@ -93,6 +124,7 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
     planning = client.get(payroll+'/planning').json()
     assert planning['estimates'][ft] == {'amount': 9600000, 'months': ['2026-09', '2026-08']}
     assert planning['advances'][ft]['paid_amount'] == 0
+    assert sum(row['actual_base_pay'] or 0 for row in planning['work_pay_summary']['employees']) == 1350000
 
     assert event(client, other_ft, 'OUT', f'{month}-02T15:00:00', 'ft-missing').status_code == 200
     assert event(client, pt, 'OUT', f'{month}-03T12:00:00', 'pt-missing').status_code == 200
@@ -114,6 +146,7 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
     assert client.post('/api/auth/login', json={'username':'ft-staff','password':'ft-staff-password'}).status_code == 200
     assert client.get(payroll).status_code == 404
     personal = client.get(payroll+'/planning').json()
+    assert 'work_pay_summary' not in personal
     assert set(personal['advances']) == {ft}
     assert personal['advances'][ft]['paid_amount'] == 855000
     assert client.post(ft_advance).status_code == 403
@@ -122,13 +155,71 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
 
     Clock.current = core.dt('2026-10-31T23:59:00')
     assert client.post(payroll+'/finalize', json={'reviewed': True, 'input_hash': before_payment['input_hash']}).status_code == 409
+    negative = calculate(adjustments={ft: {'other_deduction': 2000000}})
+    negative_row = next(row for row in negative['rows'] if row['employee_id'] == ft)
+    assert negative_row['net'] < 0 and negative_row['contract_salary'] == 10400000
+    assert ft in negative['errors']
+    assert client.get(payroll).json()['rows'] == negative['rows']
+    assert client.post(payroll+'/finalize', json={'reviewed': True, 'input_hash': negative['input_hash']}).status_code == 409
     settled = calculate()
     row = next(row for row in settled['rows'] if row['employee_id'] == ft)
     assert row['insurance'] == 1092000 and row['tax'] == 0
     assert row['advance_paid'] == 855000 and row['balance_due'] == row['net'] - 855000 < 0
     finished = client.post(payroll+'/finalize', json={'reviewed': True, 'input_hash': settled['input_hash']})
     assert finished.status_code == 200, finished.text
+    final_planning = client.get(payroll+'/planning').json()['work_pay_summary']['employees']
+    assert {r['employee_id']: r['gross'] for r in final_planning if r['gross'] is not None} == {
+        r['employee_id']: r['gross'] for r in settled['rows']
+    }
     assert client.get(payroll+'/export').content[:2] == b'PK'
+
+
+def test_part_time_pay_uses_valid_hours_without_tax_withholding():
+    employee = dict(employee_id='PT001', full_name='PT test', contract_type='PT', hourly_rate=35000)
+    contract = dict(resident=True, nationality='VN', document_type='trial', duration_months=2,
+                    valid_from='2026-10', valid_until='2026-10', agreed_monthly_hours=180,
+                    meal_per_day=0, attendance_bonus=0)
+    row = core.calculate_employee(employee, {'regular_hours': 180, 'worked_days': 20}, contract, '2026-10')
+    assert (row['gross'], row['insurance'], row['tax'], row['net']) == (6600000, 0, 0, 6600000)
+    assert row['tax_method'] == 'pt_no_withholding'
+    with raises(ValueError, match='thực lĩnh bằng Gross'):
+        core.calculate_employee(employee, {'regular_hours': 180, 'worked_days': 20}, contract,
+                                '2026-10', adjustments={'other_deduction': 10000})
+
+
+def test_attendance_bonus_thresholds_and_meals_per_completed_shift():
+    month = '2026-10'
+    cfg = core.load_policy()
+
+    def shift(day, start='07:00', end='15:00', checkout=None):
+        date = f'{month}-{day:02}'
+        return dict(employee_id='E001', work_date=date, status='present',
+                    scheduled_start=f'{date}T{start}:00', scheduled_end=f'{date}T{end}:00',
+                    check_in=f'{date}T{start}:00', check_out=f'{date}T{checkout or end}:00',
+                    break_minutes=0, approved_ot_minutes=0)
+
+    def pay(contract_type, shifts, **options):
+        employee = dict(employee_id='E001', full_name='Test', contract_type=contract_type,
+                        base_salary=10400000, hourly_rate=35000)
+        contract = dict(document_type='labor', duration_months=12, resident=True, nationality='VN',
+                        valid_from=month, valid_until=month, agreed_monthly_hours=80)
+        if contract_type == 'PT':
+            contract.update(meal_per_day=0, attendance_bonus=0)
+        metrics = core.metrics_from_rows('E001', shifts, cfg)
+        return core.calculate_employee(employee, metrics, contract, month, cfg,
+                                       allow_negative_net=True, **options)
+
+    shifts = [shift(day) for day in range(1, 26)]
+    assert pay('FT', shifts)['attendance_bonus'] == 0
+    assert pay('FT', [*shifts, shift(26)])['attendance_bonus'] == 300000
+
+    pt_shifts = shifts[:9]
+    under = pay('PT', [*pt_shifts, shift(10, checkout='14:59')])
+    assert (under['attendance_bonus'], under['meal_allowance']) == (0, 270000)
+    split = [*pt_shifts, shift(10, end='11:00'), shift(10, start='11:00', end='15:00')]
+    equal = pay('PT', split)
+    assert (equal['attendance_bonus'], equal['meal_allowance']) == (300000, 270000)
+    assert pay('PT', split, pending_shifts=1)['attendance_bonus'] == 0
 
 
 def test_employee_account_daily_earnings_and_sign_out(env, monkeypatch):

@@ -33,6 +33,9 @@ export type PayrollSlipData = {
   balance_due?: number;
 };
 
+export type PayrollIncomePreview = Pick<PayrollSlipData,
+  'base_pay' | 'ot_pay' | 'night_extra_pay' | 'allowance' | 'bonus'>;
+
 function Line({
   label,
   value,
@@ -58,10 +61,73 @@ function Line({
 }
 
 const TAX_METHOD_VN: Record<string, string> = {
+  pt_no_withholding: 'Theo chính sách PT',
   progressive_2026: 'Biểu lũy tiến 2026',
   verified_commitment: 'Cam kết miễn khấu trừ',
   withholding_10pct_per_payment: 'Khấu trừ 10%',
 };
+
+export function PendingPayslipCard({
+  employeeName, contractType, month, paidHours, workedDays, hourlyRate, basePay,
+  gross, income, pendingShifts, reason,
+}: {
+  employeeName: string;
+  contractType: string;
+  month: string;
+  paidHours?: number | null;
+  workedDays?: number | null;
+  hourlyRate?: number | null;
+  basePay?: number | null;
+  gross: number | null;
+  income?: PayrollIncomePreview | null;
+  pendingShifts?: number | null;
+  reason?: string;
+}) {
+  return (
+    <section aria-label="Chi tiết lương tạm tính" className="overflow-hidden rounded-2xl border bg-card">
+      <div className="space-y-1.5 bg-primary p-5 text-primary-foreground">
+        <h3 className="text-sm opacity-85">Chi tiết lương tạm tính · Kỳ {month}</h3>
+        <p className="text-xl font-semibold">{employeeName}</p>
+        <p className="text-sm opacity-85">{formatContractType(contractType)} · Chưa có phiếu</p>
+      </div>
+      <div className="space-y-4 p-5">
+        <dl className="divide-y">
+          {workedDays != null ? (
+            <div className="flex justify-between gap-4 py-2 text-sm">
+              <dt className="text-muted-foreground">Ngày làm đã ghi nhận</dt><dd>{workedDays} ngày</dd>
+            </div>
+          ) : null}
+          {paidHours != null ? (
+            <div className="flex justify-between gap-4 py-2 text-sm">
+              <dt className="text-muted-foreground">Giờ hưởng lương</dt>
+              <dd>{paidHours.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} giờ</dd>
+            </div>
+          ) : null}
+          {hourlyRate != null ? <Line label="Đơn giá giờ" value={hourlyRate} /> : null}
+          {basePay != null ? <Line label="Tiền công đã ghi nhận" value={basePay} /> : null}
+          {income ? (
+            <>
+              <Line label="Tăng ca được duyệt" value={income.ot_pay} muted />
+              <Line label="Phụ trội giờ đêm" value={income.night_extra_pay} muted />
+              <Line label="Phụ cấp" value={income.allowance} muted />
+              <Line label="Thưởng" value={income.bonus} muted />
+            </>
+          ) : null}
+          <div className="flex justify-between gap-4 py-2 text-sm font-semibold">
+            <dt>Tổng thu nhập (Gross)</dt><dd className="tabular-nums">{formatVND(gross)}</dd>
+          </div>
+        </dl>
+        <div className="rounded-xl bg-muted/55 p-3 text-sm">
+          <p className="font-semibold">Thực lĩnh (Net) · Chưa có kết quả</p>
+          <p className="mt-1 text-muted-foreground">
+            {reason ?? 'Bảo hiểm, thuế và thực lĩnh sẽ hiện khi kỳ có phiếu lương cho nhân viên này.'}
+          </p>
+          {pendingShifts ? <p className="mt-1">{pendingShifts} ca chờ đối soát.</p> : null}
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export function PayslipCard({
   slip,
@@ -118,7 +184,7 @@ export function PayslipCard({
             muted
           />
           <Line label="Phụ cấp làm đêm" value={slip.night_extra_pay} muted />
-          <Line label="Phụ cấp ăn ca (30.000 ₫/ngày)" value={slip.meal_allowance} muted />
+          <Line label="Phụ cấp ăn ca" value={slip.meal_allowance} muted />
           <Line label="Phụ cấp cố định theo HĐ" value={slip.fixed_allowance} muted />
           <Line label="Phụ cấp điều chỉnh khác" value={manualAllowance} muted />
           <Line label="Thưởng chuyên cần" value={slip.attendance_bonus} muted />

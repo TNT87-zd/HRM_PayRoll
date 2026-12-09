@@ -161,7 +161,37 @@ def work_pay(hours, rate):
     return base, sum(ot_parts.values()), paid_hours, ot_parts
 
 
-def calculate_employee(employee, metrics, contract, period, config=None, adjustments=None):
+def payroll_income(hours, metrics, rate, cfg, contract, adjustments, *, contract_type, pending_shifts=0):
+    base, ot, _, ot_parts = work_pay(hours, rate)
+    night_extra = money(rate * hours['regular_night_hours'] * Decimal('.3'))
+    meal_rate = dec(contract.get('meal_per_day', cfg['meal_per_day'])) if contract else Decimal(0)
+    bonus_rate = dec(contract.get('attendance_bonus', cfg['attendance_bonus'])) if contract else Decimal(0)
+    if contract_type == 'PT':
+        # Older PT contracts stored zero because these benefits were FT-only.
+        if contract:
+            meal_rate = meal_rate or dec(cfg['meal_per_day'])
+            bonus_rate = bonus_rate or dec(cfg['attendance_bonus'])
+        worked_hours = metrics.get('worked_hours', hours['regular_hours'] + sum(hours[k] for k in OT_MULTIPLIERS))
+        meets_bonus_threshold = dec(worked_hours) >= 80
+    else:
+        meets_bonus_threshold = integer(metrics.get('full_work_days', 0), 'Ngày đủ công') >= 26
+    meal_shifts = integer(metrics.get('meal_shifts', 0), 'Ca đủ giờ ăn')
+    meal = money(meal_rate * meal_shifts)
+    fixed_allowance = money(dec(contract.get('fixed_allowance', 0)))
+    bonus_ok = (meets_bonus_threshold and not pending_shifts
+                and not integer(metrics.get('late_minutes', 0), 'Phút trễ')
+                and not integer(metrics.get('unpaid_workdays', 0), 'Ngày vắng'))
+    attendance_bonus = money(bonus_rate) if bonus_ok else 0
+    allowance = meal + fixed_allowance + money(dec(adjustments.get('allowance', 0)))
+    bonus = attendance_bonus + money(dec(adjustments.get('bonus', 0)))
+    return dict(base_pay=base, ot_pay=ot, night_extra_pay=night_extra,
+                allowance=allowance, meal_allowance=meal, fixed_allowance=fixed_allowance,
+                bonus=bonus, attendance_bonus=attendance_bonus,
+                gross=base + ot + night_extra + allowance + bonus, ot_parts=ot_parts)
+
+
+def calculate_employee(employee, metrics, contract, period, config=None, adjustments=None, *,
+                       allow_negative_net=False, ft_deduction_basis=None, pending_shifts=0):
     """Monthly payroll from verified aggregate hours and the confirmed contract."""
     cfg=config or load_policy()
     validate_pay_period(contract, period, cfg)
@@ -196,26 +226,23 @@ def calculate_employee(employee, metrics, contract, period, config=None, adjustm
     if sum(v for k,v in h.items() if k!='regular_night_hours')>744: raise ValueError('Tổng giờ không hợp lệ')
     if h['regular_night_hours']>h['regular_hours']: raise ValueError('Giờ đêm trong ca vượt giờ thường')
     a=adjustments or {}
+    typ=employee['contract_type']
     for key in ('insurance','tax'):
         if dec(a.get(key,0)):
             raise ValueError('Bảo hiểm và thuế tự tính; đặt ô '+key+' ở form cũ về 0')
-    typ=employee['contract_type']
+    if typ=='PT' and dec(a.get('other_deduction',0)):
+        raise ValueError('Quy tắc lương PT yêu cầu thực lĩnh bằng Gross. Bỏ khoản khấu trừ khác của nhân viên PT.')
     wage=dec(employee.get('base_salary') or 0)
     day_hours=dec(cfg['hours_per_day'])
     rate=hourly_wage(employee,cfg,contract)
-    base,ot,paid_hours,ot_parts=work_pay(h,rate)
-    night_extra=money(rate*h['regular_night_hours']*Decimal('.3'))
-    meal=money(dec(contract.get('meal_per_day',cfg['meal_per_day']))*integer(metrics.get('worked_days',0),'Ngày làm'))
-    fixed_allowance=money(dec(contract.get('fixed_allowance',0)))
-    bonus_ok=not integer(metrics.get('late_minutes',0),'Phút trễ') and not integer(metrics.get('unpaid_workdays',0),'Ngày vắng') and metrics.get('worked_days',0)>0
-    attendance_bonus=money(dec(contract.get('attendance_bonus',cfg['attendance_bonus']))) if bonus_ok else 0
-    allowance=meal+fixed_allowance+money(dec(a.get('allowance',0)))
-    bonus=attendance_bonus+money(dec(a.get('bonus',0)))
-    gross=base+ot+night_extra+allowance+bonus
+    income=payroll_income(h,metrics,rate,cfg,contract,a,contract_type=typ,pending_shifts=pending_shifts)
+    ot_parts=income.pop('ot_parts')
+    paid_hours=h['regular_hours']+h['paid_leave_hours']
+    gross=income['gross']
     # Căn cứ BH được xác nhận từ hợp đồng, không lấy tổng thu nhập.
     regular_supplements=dec(contract.get('insurance_fixed_supplements',0))
     if typ=='FT':
-        agreed_base=wage+regular_supplements
+        agreed_base=wage+regular_supplements if ft_deduction_basis is None else dec(ft_deduction_basis)
     else:
         if 'agreed_monthly_hours' not in contract: raise ValueError('PT cần agreed_monthly_hours theo hợp đồng')
         agreed_base=rate*dec(contract['agreed_monthly_hours'])+regular_supplements
@@ -228,19 +255,22 @@ def calculate_employee(employee, metrics, contract, period, config=None, adjustm
     emp_parts={}; company_parts={}
     for key in ('bhxh','bhyt','bhtn'):
         b=ui_base if key=='bhtn' else si_base
-        emp_parts[key]=money(b*dec(cfg['employee_rates'][key]))
+        emp_parts[key]=0 if typ=='PT' else money(b*dec(cfg['employee_rates'][key]))
         company_parts[key]=money(b*dec(cfg['employer_rates'][key]))
     insurance=sum(emp_parts.values()); employer=sum(company_parts.values())
-    meal_exempt=min(meal,money(dec(cfg['meal_exempt_limit'])))
+    meal_exempt=min(income['meal_allowance'],money(dec(cfg['meal_exempt_limit'])))
     # Tiền lương đêm toàn phần: phần cơ bản của giờ đêm + khoản thêm 30%.
-    night_exempt=min(base,money(rate*h['regular_night_hours']))+night_extra
-    exempt=ot+night_exempt+meal_exempt
-    taxable_pay=max(0,gross-exempt)
+    night_exempt=min(income['base_pay'],money(rate*h['regular_night_hours']))+income['night_extra_pay']
+    exempt=income['ot_pay']+night_exempt+meal_exempt
+    taxable_pay=(money(dec(ft_deduction_basis)) if typ=='FT' and ft_deduction_basis is not None
+                 else max(0,gross-exempt))
     dependents=integer(contract.get('dependents',0),'Số người phụ thuộc')
     deduction=money(dec(cfg['personal_deduction'])+dependents*dec(cfg['dependent_deduction']))
     long_contract=document=='labor' and (indefinite or duration>=3)
     taxable=max(0,taxable_pay-insurance-deduction) if long_contract else 0
-    if long_contract:
+    if typ=='PT':
+        tax=0; tax_method='pt_no_withholding'
+    elif long_contract:
         tax=progressive_tax(taxable,cfg['tax_brackets']); tax_method='progressive_2026'
     elif commitment:
         tax=0; tax_method='verified_commitment'
@@ -250,20 +280,22 @@ def calculate_employee(employee, metrics, contract, period, config=None, adjustm
         tax_method='withholding_10pct_per_payment'
     other=money(dec(a.get('other_deduction',0)))
     net=gross-insurance-tax-other
-    if net<0: raise ValueError('Khấu trừ vượt thu nhập; kiểm tra lại công và hồ sơ BH')
+    if net<0 and not allow_negative_net:
+        raise ValueError('Khấu trừ vượt thu nhập; kiểm tra lại công và hồ sơ BH')
     result=dict(employee_id=employee['employee_id'],full_name=employee['full_name'],contract_type=typ,period=period,
+        contract_salary=money(wage) if typ=='FT' else None,
         regular_paid_hours=float(paid_hours),regular_night_hours=float(h['regular_night_hours']),
         paid_days=float(paid_hours/day_hours),worked_days=int(metrics.get('worked_days',0)),hourly_rate=float(rate),
-        base_pay=base,ot_pay=ot,night_extra_pay=night_extra,ot_hours=float(sum(h[k] for k in OT_MULTIPLIERS)),
-        allowance=allowance,meal_allowance=meal,fixed_allowance=fixed_allowance,bonus=bonus,attendance_bonus=attendance_bonus,
-        gross=gross,insurance=insurance,employer_insurance=employer,employer_total_cost=gross+employer,
+        ot_hours=float(sum(h[k] for k in OT_MULTIPLIERS)),
+        insurance=insurance,employer_insurance=employer,employer_total_cost=gross+employer,
         insurance_eligible=eligible,insurance_contract_base=money(agreed_base),insurance_si_base=money(si_base),insurance_ui_base=money(ui_base),
-        pt_ins_min_pay=cfg['pt_ins_min_pay'],meal_tax_exempt=meal_exempt,ot_tax_exempt=ot,night_tax_exempt=night_exempt,
+        pt_ins_min_pay=cfg['pt_ins_min_pay'],meal_tax_exempt=meal_exempt,ot_tax_exempt=income['ot_pay'],night_tax_exempt=night_exempt,
         taxable_pay=taxable_pay,personal_deduction=cfg['personal_deduction'],dependent_count=dependents,
         taxable_income=taxable,tax=tax,tax_method=tax_method,tax_commitment=commitment,
         other_deduction=other,net=net,late_minutes=int(metrics.get('late_minutes',0)),
         policy_version=cfg['version'],policy_snapshot=json.dumps(cfg,ensure_ascii=False,sort_keys=True),
-        contract_snapshot=json.dumps(contract,ensure_ascii=False,sort_keys=True))
+        contract_snapshot=json.dumps(contract,ensure_ascii=False,sort_keys=True),
+        **income)
     for key in emp_parts:
         result['employee_'+key]=emp_parts[key]; result['employer_'+key]=company_parts[key]
     for key in OT_MULTIPLIERS:
@@ -292,7 +324,9 @@ def _interval_hours(left, right, night=False):
 def metrics_from_rows(employee_id, rows, cfg):
     night_enabled = cfg.get('night_pay_enabled', True)
     m={k:Decimal(0) for k in HOUR_FIELDS}
-    days=set(); unpaid=set(); late=0; bad=0
+    work_hours_by_day = {}
+    meal_shifts = 0
+    unpaid=set(); late=0; bad=0
     def day_type(value):
         day=value.date().isoformat()
         return 'holiday' if day in cfg['holiday_dates'] else ('rest' if value.weekday() in cfg['weekly_rest_days'].get(employee_id,[]) else 'normal')
@@ -323,7 +357,11 @@ def metrics_from_rows(employee_id, rows, cfg):
             m['ot_'+typ+'_night_hours']+=regular_night
         allowed=min(dec(r['approved_ot_minutes']),Decimal(90))
         ot_left=max(ci,end); ot_right=min(co,end+timedelta(minutes=float(allowed)))
-        if regular+_interval_hours(ot_left,ot_right): days.add(day)
+        shift_hours = regular + _interval_hours(ot_left,ot_right)
+        if shift_hours:
+            work_hours_by_day[day] = work_hours_by_day.get(day, Decimal(0)) + shift_hours
+        if shift_hours >= 8:
+            meal_shifts += 1
         while ot_left < ot_right:
             midnight=ot_left.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=1)
             finish=min(midnight,ot_right)
@@ -336,7 +374,11 @@ def metrics_from_rows(employee_id, rows, cfg):
         m['ot_'+typ+'_hours']+=daytime
         key='ot_normal_night_after_day_ot_hours' if typ=='normal' and daytime else 'ot_'+typ+'_night_hours'
         m[key]+=night
-    m.update(worked_days=len(days),unpaid_workdays=len(unpaid),late_minutes=late,incomplete_count=bad)
+    standard_day_hours = dec(cfg['hours_per_day'])
+    m.update(worked_days=len(work_hours_by_day),
+             worked_hours=sum(work_hours_by_day.values(), Decimal(0)),
+             full_work_days=sum(hours >= standard_day_hours for hours in work_hours_by_day.values()),
+             meal_shifts=meal_shifts,unpaid_workdays=len(unpaid),late_minutes=late,incomplete_count=bad)
     return m
 
 
