@@ -131,7 +131,11 @@ def test_individual_pay_advances_and_month_end(env, monkeypatch):
     assert (preview['base_pay'], preview['ot_pay'], preview['suggested_amount']) == (800000, 150000, 855000)
     assert client.post(f'{payroll}/advance/{pt}').status_code == 422
     planning = client.get(payroll+'/planning').json()
-    assert planning['estimates'][ft] == {'amount': 9600000, 'months': ['2026-09', '2026-08']}
+    estimates = {row['employee_id']: row for row in planning['estimates']}
+    assert {ft, other_ft} <= set(estimates)
+    assert pt not in estimates
+    assert estimates[ft]['estimated_gross'] == 9600000
+    assert 'estimated_gross' not in estimates[other_ft]
     assert planning['advances'][ft]['paid_amount'] == 0
     assert sum(row['actual_base_pay'] or 0 for row in planning['work_pay_summary']['employees']) == 1350000
 

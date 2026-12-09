@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
   CheckCircle2,
+  Glasses,
   RotateCcw,
   ScanFace,
   Search,
@@ -10,24 +11,27 @@ import {
   Trash2,
 } from 'lucide-react';
 import { createIdempotencyKey, errorMessage, requestJSON } from '../shared/api';
-import { Button, ErrorNotice, Loading, PageHeading, StatusNotice } from '../shared/ui';
+import { ErrorNotice, Loading, PageHeading, StatusNotice } from '../shared/ui';
 import { Card } from '@/components/stat-card';
 import { Avatar } from '@/components/avatar';
-import { FaceStatusPill, Pill } from '@/components/status-pill';
+import { FaceStatusPill } from '@/components/status-pill';
 import { FaceScannerShell } from '@/components/face-scanner-shell';
 import { selectClassName } from '@/components/ui/form-controls';
-import { formatBranchShort } from '@/lib/constants';
+import { formatBranchShort, KIOSK_REASONS_VN } from '@/lib/constants';
 import {
   bestPair,
+  bestSingle,
   classifyPose,
   faceQuality,
-  POSES,
+  FAST_ENROLL_POSES,
+  FAST_POSE_TARGETS,
+  FAST_TOTAL_SAMPLES,
   POSE_LABELS,
   relativePose,
   scaledDimensions,
   type CandidateFrame,
+  type FastPoseKey,
   type PoseAngles,
-  type PoseKey,
 } from '@/lib/face-capture';
 import { cn } from '@/lib/utils';
 
@@ -45,6 +49,7 @@ type EnrollmentOptions = {
   consent_version: string;
   consent_text: string;
   samples_per_pose: number;
+  min_samples?: number;
 };
 
 type EnrollmentSessionView = {
@@ -52,6 +57,7 @@ type EnrollmentSessionView = {
   employee_id: string;
   status: 'capturing' | 'ready_to_commit' | 'committed' | string;
   pose_counts: Record<string, number>;
+  sample_count?: number;
   ready: boolean;
   baseline?: PoseAngles;
   rejected_samples?: { pose: string; reasons: string[] }[];
@@ -64,6 +70,7 @@ type VerifyPreviewResult = {
   similarity: number;
   verified_expected: boolean;
   reason: string;
+  occlusion_message?: string | null;
 };
 
 export function EnrollmentPage() {
@@ -82,10 +89,11 @@ export function EnrollmentPage() {
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
+  const [autoFillLight, setAutoFillLight] = useState(false);
 
   const [guideTitle, setGuideTitle] = useState('Chọn nhân viên để bắt đầu');
   const [guideSubtitle, setGuideSubtitle] = useState(
-    'Thu đủ 2 mẫu rõ nét cho mỗi hướng: Nhìn thẳng, Trái, Phải, Ngước nhẹ, Cúi nhẹ.',
+    'Quét mượt 3 hướng ngang (Nhìn thẳng, Trái, Phải — 5 mẫu trong ~4–6 giây). Được phép đeo kính cận trong suốt.',
   );
   const [cameraNote, setCameraNote] = useState<string | null>(null);
   const [message, setMessage] = useState('');
@@ -98,14 +106,17 @@ export function EnrollmentPage() {
   const loopTimerRef = useRef<number | null>(null);
   const activeRunRef = useRef(0);
   const baselineRef = useRef<PoseAngles | null>(null);
-  const candidatesRef = useRef<Record<PoseKey, CandidateFrame[]>>({
+  const candidatesRef = useRef<Record<FastPoseKey, CandidateFrame[]>>({
     front: [],
     left: [],
     right: [],
-    up: [],
-    down: [],
   });
-  const uploadingPoseRef = useRef(false);
+  const pendingCountsRef = useRef<Record<FastPoseKey, number>>({
+    front: 0,
+    left: 0,
+    right: 0,
+  });
+  const uploadQueueRef = useRef<Promise<void>>(Promise.resolve());
   const sessionRef = useRef<EnrollmentSessionView | null>(null);
   sessionRef.current = session;
 
@@ -122,6 +133,7 @@ export function EnrollmentPage() {
     if (videoRef.current) videoRef.current.srcObject = null;
     setScanning(false);
     setCameraOn(false);
+    setAutoFillLight(false);
   }, []);
 
   useEffect(() => () => stopHardware(), [stopHardware]);
@@ -181,14 +193,23 @@ export function EnrollmentPage() {
     setMessage('');
     setError('');
     setCameraNote(null);
+    pendingCountsRef.current = { front: 0, left: 0, right: 0 };
     setSearchParams({ employee_id: emp.employee_id }, { replace: true });
     setGuideTitle(`Sẵn sàng đăng ký cho ${emp.full_name}`);
-    setGuideSubtitle('Xác nhận đồng ý thu nhận dữ liệu sinh trắc học rồi bấm Bắt đầu quét.');
+    setGuideSubtitle(
+      'Xác nhận đồng ý dữ liệu sinh trắc học rồi bấm Bắt đầu quét nhanh 3 hướng (~4–6 giây).',
+    );
   }
 
-  function nextNeededPose(counts: Record<string, number> | undefined): PoseKey | null {
-    for (const pose of POSES) {
-      if ((counts?.[pose] ?? 0) < 2) return pose;
+  function effectivePoseCount(pose: FastPoseKey, counts?: Record<string, number>): number {
+    return (counts?.[pose] ?? 0) + pendingCountsRef.current[pose];
+  }
+
+  function nextNeededPose(counts: Record<string, number> | undefined): FastPoseKey | null {
+    for (const pose of FAST_ENROLL_POSES) {
+      if (effectivePoseCount(pose, counts) < FAST_POSE_TARGETS[pose]) {
+        return pose;
+      }
     }
     return null;
   }
@@ -219,14 +240,14 @@ export function EnrollmentPage() {
     });
   }
 
-  async function uploadPosePair(
+  async function uploadPoseFrames(
     empId: string,
     sessId: string,
-    pose: PoseKey,
-    pair: [CandidateFrame, CandidateFrame],
+    pose: FastPoseKey,
+    frames: CandidateFrame[],
   ) {
     const fd = new FormData();
-    const manifest = pair.map((item, idx) => {
+    const manifest = frames.map((item, idx) => {
       const sampleId = crypto.randomUUID();
       fd.append('files', item.blob, `${pose}_${idx}.jpg`);
       return {
@@ -240,6 +261,55 @@ export function EnrollmentPage() {
       `/api/employees/${encodeURIComponent(empId)}/face/sessions/${encodeURIComponent(sessId)}/samples`,
       { method: 'POST', body: fd },
     );
+  }
+
+  function enqueuePoseUpload(
+    empId: string,
+    sessId: string,
+    pose: FastPoseKey,
+    frames: CandidateFrame[],
+    runId: number,
+  ) {
+    pendingCountsRef.current[pose] += frames.length;
+    uploadQueueRef.current = uploadQueueRef.current
+      .then(async () => {
+        try {
+          const updated = await uploadPoseFrames(empId, sessId, pose, frames);
+          pendingCountsRef.current[pose] = Math.max(
+            0,
+            pendingCountsRef.current[pose] - frames.length,
+          );
+          if (activeRunRef.current !== runId && updated.status !== 'ready_to_commit') {
+            setSession(updated);
+            sessionRef.current = updated;
+            return;
+          }
+          setSession(updated);
+          sessionRef.current = updated;
+          if (updated.baseline && typeof updated.baseline.yaw === 'number') {
+            baselineRef.current = updated.baseline;
+          }
+          if (updated.rejected_samples?.length) {
+            const firstReason = updated.rejected_samples[0]?.reasons?.[0] ?? '';
+            const vnReason =
+              KIOSK_REASONS_VN[firstReason] ||
+              `Cần chụp lại hướng ${POSE_LABELS[pose]} rõ nét, không che khuất`;
+            setCameraNote(vnReason);
+          }
+          if (updated.status === 'ready_to_commit') {
+            stopHardware();
+            setGuideTitle('Đã thu đủ 5 mẫu cho 3 hướng chính!');
+            setGuideSubtitle('Bấm "Lưu & Kích hoạt đăng ký khuôn mặt" bên dưới để hoàn tất.');
+          }
+        } catch (uploadErr) {
+          pendingCountsRef.current[pose] = Math.max(
+            0,
+            pendingCountsRef.current[pose] - frames.length,
+          );
+          setError(errorMessage(uploadErr));
+        }
+      })
+      .catch(() => undefined);
   }
 
   async function startCapture() {
@@ -270,7 +340,8 @@ export function EnrollmentPage() {
         currentSession.baseline && typeof currentSession.baseline.yaw === 'number'
           ? currentSession.baseline
           : null;
-      candidatesRef.current = { front: [], left: [], right: [], up: [], down: [] };
+      candidatesRef.current = { front: [], left: [], right: [] };
+      pendingCountsRef.current = { front: 0, left: 0, right: 0 };
 
       setGuideTitle('Đang khởi động camera & bộ đo góc mặt…');
       setGuideSubtitle('Vui lòng cho phép trình duyệt truy cập camera.');
@@ -303,22 +374,26 @@ export function EnrollmentPage() {
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
       const step = async () => {
-        if (activeRunRef.current !== runId || !videoRef.current || !ctx || !workerRef.current) return;
+        if (activeRunRef.current !== runId || !videoRef.current || !ctx || !workerRef.current) {
+          return;
+        }
         const activeSession = sessionRef.current;
         const targetPose = nextNeededPose(activeSession?.pose_counts);
         if (!targetPose) {
-          stopHardware();
-          setGuideTitle('Đã thu đủ 10 mẫu cho 5 hướng mặt');
-          setGuideSubtitle('Bấm "Lưu đăng ký khuôn mặt" bên dưới để kích hoạt chấm công.');
+          setGuideTitle('Đang đồng bộ mẫu cuối lên máy chủ…');
+          setGuideSubtitle('Giữ nguyên trong giây lát.');
+          loopTimerRef.current = window.setTimeout(() => void step(), 180);
           return;
         }
 
         setGuideTitle(`Hướng cần thu: ${POSE_LABELS[targetPose]}`);
-        setGuideSubtitle('Giữ một người trong khung tròn, đủ sáng và xoay đầu nhẹ theo hướng dẫn.');
+        setGuideSubtitle(
+          'Quay đầu nhẹ liên tục theo hướng dẫn — hệ thống tự chụp và gửi nền không dừng camera.',
+        );
 
         const vw = videoRef.current.videoWidth;
         const vh = videoRef.current.videoHeight;
-        if (vw > 0 && vh > 0 && !uploadingPoseRef.current) {
+        if (vw > 0 && vh > 0) {
           const dims = scaledDimensions(vw, vh, 640);
           canvas.width = dims.width;
           canvas.height = dims.height;
@@ -343,7 +418,7 @@ export function EnrollmentPage() {
             if (analysis.count === 0) {
               setCameraNote('Không thấy khuôn mặt trong khung.');
             } else if (analysis.count > 1) {
-              setCameraNote('Chỉ để một người đứng trong khung hình.');
+              setCameraNote('Chỉ để một người đứng trong khung hình khi đăng ký.');
             } else if (analysis.angles && analysis.bbox) {
               const pxBox: [number, number, number, number] = [
                 analysis.bbox[0] * dims.width,
@@ -353,21 +428,26 @@ export function EnrollmentPage() {
               ];
               const q = faceQuality(canvas, pxBox);
               if (!q.valid) {
+                if (q.needsFillLight) setAutoFillLight(true);
                 setCameraNote(q.reason);
               } else {
+                setAutoFillLight(q.lighting.needsFillLight);
                 const rel =
                   targetPose === 'front' && !baselineRef.current
                     ? analysis.angles
                     : relativePose(analysis.angles, baselineRef.current);
                 const detected = classifyPose(rel);
                 if (detected !== targetPose) {
-                  setCameraNote(`Hãy thực hiện tư thế: ${POSE_LABELS[targetPose]}`);
+                  setCameraNote(`Hãy chuyển sang tư thế: ${POSE_LABELS[targetPose]}`);
                 } else {
                   setCameraNote(null);
                   const blob = await new Promise<Blob | null>((r) =>
                     canvas.toBlob(r, 'image/jpeg', 0.88),
                   );
                   if (blob && activeSession) {
+                    if (targetPose === 'front' && !baselineRef.current) {
+                      baselineRef.current = analysis.angles;
+                    }
                     const frame: CandidateFrame = {
                       blob,
                       url: '',
@@ -379,31 +459,34 @@ export function EnrollmentPage() {
                     };
                     const bucket = [...candidatesRef.current[targetPose], frame].slice(-8);
                     candidatesRef.current[targetPose] = bucket;
-                    const pair = bestPair(bucket, targetPose);
-                    if (pair) {
-                      uploadingPoseRef.current = true;
-                      try {
-                        const updated = await uploadPosePair(
+
+                    const needed =
+                      FAST_POSE_TARGETS[targetPose] -
+                      effectivePoseCount(targetPose, activeSession.pose_counts);
+
+                    if (needed >= 2) {
+                      const pair = bestPair(bucket, targetPose);
+                      if (pair) {
+                        candidatesRef.current[targetPose] = [];
+                        enqueuePoseUpload(
                           selected.employee_id,
                           activeSession.session_id,
                           targetPose,
                           pair,
+                          runId,
                         );
-                        setSession(updated);
-                        sessionRef.current = updated;
-                        if (updated.baseline && typeof updated.baseline.yaw === 'number') {
-                          baselineRef.current = updated.baseline;
-                        }
+                      }
+                    } else if (needed === 1) {
+                      const single = bestSingle(bucket);
+                      if (single) {
                         candidatesRef.current[targetPose] = [];
-                        if (updated.rejected_samples?.length) {
-                          setCameraNote(
-                            `Máy chủ yêu cầu chụp lại góc ${POSE_LABELS[targetPose]} cho rõ nét hơn.`,
-                          );
-                        }
-                      } catch (uploadErr) {
-                        setError(errorMessage(uploadErr));
-                      } finally {
-                        uploadingPoseRef.current = false;
+                        enqueuePoseUpload(
+                          selected.employee_id,
+                          activeSession.session_id,
+                          targetPose,
+                          [single],
+                          runId,
+                        );
                       }
                     }
                   }
@@ -416,7 +499,7 @@ export function EnrollmentPage() {
         }
 
         if (activeRunRef.current === runId) {
-          loopTimerRef.current = window.setTimeout(() => void step(), 220);
+          loopTimerRef.current = window.setTimeout(() => void step(), 150);
         }
       };
 
@@ -433,12 +516,15 @@ export function EnrollmentPage() {
     setBusy(true);
     setError('');
     try {
-      const committed = await requestJSON<EnrollmentSessionView>(
+      await uploadQueueRef.current;
+      const committedSession = await requestJSON<EnrollmentSessionView>(
         `/api/employees/${encodeURIComponent(selected.employee_id)}/face/sessions/${encodeURIComponent(session.session_id)}/commit`,
         { method: 'POST' },
       );
-      setSession(committed);
-      setMessage(`Đã đăng ký khuôn mặt thành công cho ${selected.full_name}.`);
+      setSession(committedSession);
+      setMessage(
+        `Đã mã hoá AES-256-GCM vector khuôn mặt, xoá ảnh crop tạm và kích hoạt cho ${selected.full_name}.`,
+      );
       setGuideTitle('Đã đăng ký khuôn mặt thành công');
       setGuideSubtitle('Bạn có thể bấm Kiểm tra nhận diện thử để xác minh ngay trên camera.');
       await loadDirectory();
@@ -451,6 +537,7 @@ export function EnrollmentPage() {
 
   async function cancelSession() {
     stopHardware();
+    pendingCountsRef.current = { front: 0, left: 0, right: 0 };
     if (!selected || !session || session.status === 'committed') {
       setSession(null);
       return;
@@ -486,8 +573,8 @@ export function EnrollmentPage() {
         await videoRef.current.play().catch(() => undefined);
       }
       setCameraOn(true);
-      setGuideTitle('Đang chụp 3 khung hình kiểm tra…');
-      await new Promise((r) => window.setTimeout(r, 500));
+      setGuideTitle('Đang chụp nhanh 3 khung hình kiểm tra…');
+      await new Promise((r) => window.setTimeout(r, 380));
 
       const fd = new FormData();
       const canvas = document.createElement('canvas');
@@ -500,7 +587,7 @@ export function EnrollmentPage() {
         canvas.getContext('2d')?.drawImage(videoRef.current!, 0, 0, dims.width, dims.height);
         const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
         if (blob) fd.append('files', blob, `verify_${i}.jpg`);
-        if (i < 2) await new Promise((r) => window.setTimeout(r, 180));
+        if (i < 2) await new Promise((r) => window.setTimeout(r, 110));
       }
       stopHardware();
       const res = await requestJSON<VerifyPreviewResult>(
@@ -512,7 +599,8 @@ export function EnrollmentPage() {
         res.verified_expected ? 'Đối chiếu khớp chính xác!' : 'Chưa khớp nhân viên mong đợi',
       );
       setGuideSubtitle(
-        `Độ tương đồng: ${(res.similarity * 100).toFixed(1)}% · Mã kết quả: ${res.reason || 'ok'}`,
+        res.occlusion_message ||
+          `Độ tương đồng: ${(res.similarity * 100).toFixed(1)}% · Mã kết quả: ${KIOSK_REASONS_VN[res.reason] || res.reason || 'ok'}`,
       );
     } catch (e) {
       stopHardware();
@@ -522,8 +610,11 @@ export function EnrollmentPage() {
     }
   }
 
-  const totalCollected = POSES.reduce((sum, p) => sum + (session?.pose_counts?.[p] ?? 0), 0);
-  const progress = totalCollected / (POSES.length * 2);
+  const totalCollected = FAST_ENROLL_POSES.reduce(
+    (sum, p) => sum + Math.min(FAST_POSE_TARGETS[p], session?.pose_counts?.[p] ?? 0),
+    0,
+  );
+  const progress = totalCollected / FAST_TOTAL_SAMPLES;
   const readyToCommit = session?.status === 'ready_to_commit';
   const committed = session?.status === 'committed';
 
@@ -531,14 +622,13 @@ export function EnrollmentPage() {
     <div className="space-y-5">
       <PageHeading
         title="Đăng ký khuôn mặt"
-        description="Thu nhận dữ liệu nhận diện khuôn mặt 5 hướng với sự đồng ý của nhân viên để chấm công tại Kiosk chi nhánh."
+        description="Quét mượt 3 hướng ngang (5 mẫu trong ~4–6 giây), hỗ trợ người đeo kính cận, tự bù sáng màn hình và mã hoá vector AES-256-GCM."
       />
 
       {message ? <StatusNotice>{message}</StatusNotice> : null}
       {error ? <ErrorNotice message={error} /> : null}
 
       <div className="grid gap-5 lg:grid-cols-12">
-        {/* Left column: Employee selector + Consent + Pose checklist */}
         <div className="space-y-4 lg:col-span-5">
           <Card title="1. Chọn nhân viên" description="Chỉ đăng ký cho nhân viên đang làm việc.">
             <div className="mb-3 flex gap-2">
@@ -609,7 +699,7 @@ export function EnrollmentPage() {
             )}
           </Card>
 
-          <Card title="2. Xác nhận đồng ý & Tiến độ 5 hướng">
+          <Card title="2. Xác nhận đồng ý & Tiến độ 3 hướng chính (5 mẫu)">
             <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border bg-muted/35 p-3 text-xs leading-relaxed text-foreground">
               <input
                 type="checkbox"
@@ -620,24 +710,37 @@ export function EnrollmentPage() {
               />
               <span>
                 {options?.consent_text ??
-                  'Tôi đồng ý thu nhận và lưu vector khuôn mặt để đăng ký nhận diện và chấm công tại đơn vị.'}
+                  'Tôi đồng ý thu nhận và lưu vector khuôn mặt đã mã hoá để đăng ký nhận diện và chấm công tại đơn vị.'}
               </span>
             </label>
 
-            <ul className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {POSES.map((pose) => {
-                const count = session?.pose_counts?.[pose] ?? 0;
-                const done = count >= 2;
+            <div className="mt-3 flex items-start gap-2 rounded-xl border border-info/25 bg-info/8 p-2.5 text-xs text-muted-foreground">
+              <Glasses className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span>
+                <strong>Chấp nhận kính cận trong suốt:</strong> Nhân viên bị cận có thể đeo kính cận
+                bình thường. Vui lòng tháo khẩu trang, tháo kính râm và vén tóc khỏi vùng mắt.
+              </span>
+            </div>
+
+            <ul className="mt-4 grid grid-cols-3 gap-2">
+              {FAST_ENROLL_POSES.map((pose) => {
+                const target = FAST_POSE_TARGETS[pose];
+                const count = Math.min(target, session?.pose_counts?.[pose] ?? 0);
+                const done = count >= target;
                 return (
                   <li
                     key={pose}
                     className={cn(
                       'flex items-center justify-between rounded-xl border px-3 py-2 text-xs',
-                      done ? 'border-success/35 bg-success/10 text-[oklch(0.38_0.12_152)]' : 'bg-card',
+                      done
+                        ? 'border-success/35 bg-success/10 text-[oklch(0.38_0.12_152)]'
+                        : 'bg-card',
                     )}
                   >
                     <span className="font-medium">{POSE_LABELS[pose]}</span>
-                    <span className="font-semibold tabular-nums">{count}/2</span>
+                    <span className="font-semibold tabular-nums">
+                      {count}/{target}
+                    </span>
                   </li>
                 );
               })}
@@ -655,27 +758,33 @@ export function EnrollmentPage() {
                 <p className="font-semibold">
                   {verifyResult.verified_expected
                     ? `Khớp chính xác: ${verifyResult.full_name} (${(verifyResult.similarity * 100).toFixed(1)}%)`
-                    : `Chưa khớp (${verifyResult.reason || 'thử lại'})`}
+                    : verifyResult.occlusion_message ||
+                      `Chưa khớp (${KIOSK_REASONS_VN[verifyResult.reason] || verifyResult.reason || 'thử lại'})`}
                 </p>
               </div>
             ) : null}
           </Card>
         </div>
 
-        {/* Right column: Circular Face ID Scanner Shell */}
         <div className="lg:col-span-7">
           <FaceScannerShell
             videoRef={videoRef}
             cameraOn={cameraOn}
             scanning={scanning}
+            fillLight={autoFillLight}
             success={Boolean(committed || readyToCommit)}
             progress={progress}
             title={guideTitle}
             subtitle={guideSubtitle}
             note={cameraNote}
             headerLeft={
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium">
-                <ShieldCheck className="size-3.5 text-[#30d158]" aria-hidden="true" />
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium',
+                  autoFillLight ? 'bg-black/10 text-black' : 'bg-white/10 text-white',
+                )}
+              >
+                <ShieldCheck className="size-3.5 text-[#22a947]" aria-hidden="true" />
                 {selected ? `${selected.full_name} · ${selected.employee_id}` : 'Chưa chọn nhân viên'}
               </span>
             }
@@ -689,21 +798,26 @@ export function EnrollmentPage() {
                     className="flex h-12 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#30d158] text-[15px] font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     <CheckCircle2 className="size-5" aria-hidden="true" />
-                    {busy ? 'Đang kích hoạt…' : 'Lưu & Kích hoạt đăng ký khuôn mặt'}
+                    {busy ? 'Đang mã hoá & kích hoạt…' : 'Lưu & Kích hoạt đăng ký khuôn mặt'}
                   </button>
                 ) : (
                   <button
                     type="button"
                     disabled={!selected || !consent || busy || scanning}
                     onClick={() => void startCapture()}
-                    className="flex h-12 cursor-pointer items-center justify-center gap-2 rounded-full bg-white text-[15px] font-semibold text-black transition-opacity hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-45"
+                    className={cn(
+                      'flex h-12 cursor-pointer items-center justify-center gap-2 rounded-full text-[15px] font-semibold transition-opacity disabled:cursor-not-allowed disabled:opacity-45',
+                      autoFillLight
+                        ? 'bg-neutral-900 text-white hover:bg-neutral-800'
+                        : 'bg-white text-black hover:bg-white/90',
+                    )}
                   >
                     <ScanFace className="size-5" aria-hidden="true" />
                     {scanning
-                      ? `Đang thu mẫu (${totalCollected}/10)…`
+                      ? `Đang quét mượt (${totalCollected}/${FAST_TOTAL_SAMPLES})…`
                       : committed
                         ? 'Đăng ký lại khuôn mặt'
-                        : 'Bắt đầu quét 5 hướng'}
+                        : 'Bắt đầu quét nhanh 3 hướng'}
                   </button>
                 )}
 
@@ -713,7 +827,12 @@ export function EnrollmentPage() {
                       type="button"
                       disabled={busy}
                       onClick={() => void cancelSession()}
-                      className="flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white/10 text-xs font-medium text-white hover:bg-white/15"
+                      className={cn(
+                        'flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full text-xs font-medium',
+                        autoFillLight
+                          ? 'bg-black/10 text-black hover:bg-black/15'
+                          : 'bg-white/10 text-white hover:bg-white/15',
+                      )}
                     >
                       <Trash2 className="size-3.5" aria-hidden="true" />
                       Hủy phiên quét
@@ -725,10 +844,15 @@ export function EnrollmentPage() {
                       type="button"
                       disabled={busy || scanning}
                       onClick={() => void runVerifyPreview()}
-                      className="flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white/10 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-45"
+                      className={cn(
+                        'flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full text-xs font-medium disabled:opacity-45',
+                        autoFillLight
+                          ? 'bg-black/10 text-black hover:bg-black/15'
+                          : 'bg-white/10 text-white hover:bg-white/15',
+                      )}
                     >
                       <Sparkles className="size-3.5" aria-hidden="true" />
-                      Kiểm tra nhận diện thử (3 frame)
+                      Kiểm tra nhận diện thử
                     </button>
                   ) : null}
 
@@ -736,16 +860,26 @@ export function EnrollmentPage() {
                     <button
                       type="button"
                       onClick={stopHardware}
-                      className="flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white/10 text-xs font-medium text-white hover:bg-white/15"
+                      className={cn(
+                        'flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full text-xs font-medium',
+                        autoFillLight
+                          ? 'bg-black/10 text-black hover:bg-black/15'
+                          : 'bg-white/10 text-white hover:bg-white/15',
+                      )}
                     >
                       <RotateCcw className="size-3.5" aria-hidden="true" />
                       Tạm dừng camera
                     </button>
                   ) : null}
                 </div>
-                <p className="mt-1 text-center text-xs text-white/45">
-                  Ảnh và vector đặc trưng được lưu riêng tư trên máy chủ nội bộ theo phiên đồng ý{' '}
-                  {options?.consent_version ?? 'hiện hành'}.
+                <p
+                  className={cn(
+                    'mt-1 text-center text-xs',
+                    autoFillLight ? 'text-neutral-600' : 'text-white/45',
+                  )}
+                >
+                  Chỉ lưu vector đặc trưng mã hoá AES-256-GCM; ảnh chụp tạm được xoá ngay sau khi kích hoạt (phiên đồng ý{' '}
+                  {options?.consent_version ?? 'hiện hành'}).
                 </p>
               </>
             }

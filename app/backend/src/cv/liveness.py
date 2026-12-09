@@ -126,11 +126,15 @@ class PassiveLivenessDetector:
         self,
         models: Sequence[MiniFASNetOnnxModel],
         threshold: float = 0.70,
+        fusion: str = "min",
     ) -> None:
         if not models:
             raise ValueError("At least one MiniFASNet ONNX model is required")
+        if fusion not in {"min", "mean"}:
+            raise ValueError(f"Unsupported liveness fusion: {fusion}")
         self.models = list(models)
         self.threshold = float(threshold)
+        self.fusion = fusion
         self.model_names = [m.model_path.name for m in self.models]
 
     @classmethod
@@ -139,6 +143,7 @@ class PassiveLivenessDetector:
         liveness_dir: Path,
         threshold: float = 0.70,
         providers: Optional[Sequence[str]] = None,
+        fusion: str = "min",
     ) -> Optional["PassiveLivenessDetector"]:
         """Load available MiniFASNet ONNX models from `liveness_dir`, or return None."""
         directory = Path(liveness_dir)
@@ -151,10 +156,14 @@ class PassiveLivenessDetector:
                 loaded.append(MiniFASNetOnnxModel(candidate, scale=scale, providers=providers))
         if not loaded:
             return None
-        return cls(loaded, threshold=threshold)
+        return cls(loaded, threshold=threshold, fusion=fusion)
 
     def predict_score(self, image_bgr: np.ndarray, bbox_xyxy: Sequence[float]) -> float:
         scores = [m.predict_real_prob(image_bgr, bbox_xyxy) for m in self.models]
+        # Averaging lets one model's high score hide another's spoof verdict; a print/screen
+        # attack that only fools one of the two crop scales must still fail the ensemble.
+        if self.fusion == "min":
+            return float(min(scores))
         return float(sum(scores) / len(scores))
 
     def evaluate(
@@ -195,6 +204,50 @@ def check_temporal_liveness(
     return avg_diff >= float(min_mean_abs_diff), round(avg_diff, 4)
 
 
+def _mean_abs_diff(prev: np.ndarray, curr: np.ndarray) -> float:
+    return float(np.mean(np.abs(prev.astype(np.float32) - curr.astype(np.float32))))
+
+
+def check_face_region_liveness(
+    images_bgr: Sequence[np.ndarray],
+    bboxes_xyxy: Sequence[Sequence[float]],
+    min_face_diff: float = 0.30,
+    min_face_ratio: float = 0.25,
+) -> Tuple[bool, Optional[float], Optional[float]]:
+    """Reject a burst whose face pixels are frozen while the rest of the frame moves.
+
+    A whole-frame motion check passes as soon as anything moves, so a photo fixed in
+    front of the lens clears it on background movement alone. Comparing the face region
+    against overall frame motion keeps that bypass closed without needing an absolute
+    motion threshold, which would depend on lighting and sensor noise.
+    """
+    if len(images_bgr) < 2 or len(bboxes_xyxy) < len(images_bgr):
+        return True, None, None
+    face_diffs: List[float] = []
+    frame_diffs: List[float] = []
+    for index, (prev, curr) in enumerate(zip(images_bgr, images_bgr[1:])):
+        if prev.shape != curr.shape:
+            curr = cv2.resize(curr, (prev.shape[1], prev.shape[0]))
+        height, width = prev.shape[:2]
+        boxes = [bboxes_xyxy[index], bboxes_xyxy[index + 1]]
+        if any(box is None or len(box) < 4 for box in boxes):
+            return True, None, None
+        # Union of both boxes: the face must have moved somewhere inside this region.
+        x1 = max(0, int(min(box[0] for box in boxes)))
+        y1 = max(0, int(min(box[1] for box in boxes)))
+        x2 = min(width, int(max(box[2] for box in boxes)) + 1)
+        y2 = min(height, int(max(box[3] for box in boxes)) + 1)
+        if x2 - x1 < 2 or y2 - y1 < 2:
+            return True, None, None
+        face_diffs.append(_mean_abs_diff(prev[y1:y2, x1:x2], curr[y1:y2, x1:x2]))
+        frame_diffs.append(_mean_abs_diff(prev, curr))
+    face_diff = sum(face_diffs) / len(face_diffs)
+    frame_diff = sum(frame_diffs) / len(frame_diffs)
+    frozen_face = face_diff < float(min_face_diff)
+    motion_elsewhere = face_diff < float(min_face_ratio) * frame_diff
+    return not (frozen_face or motion_elsewhere), round(face_diff, 4), round(frame_diff, 4)
+
+
 def eye_aspect_ratio(eye_points: Sequence[Tuple[float, float]]) -> float:
     """Compute Eye Aspect Ratio (EAR) from 6 2D eye landmarks."""
     if len(eye_points) != 6:
@@ -206,6 +259,16 @@ def eye_aspect_ratio(eye_points: Sequence[Tuple[float, float]]) -> float:
     if horiz <= 1e-6:
         return 0.0
     return (v1 + v2) / (2.0 * horiz)
+
+
+CHALLENGE_INSTRUCTIONS_VN = {
+    "turn_left": "Vui lòng quay nhẹ khuôn mặt sang TRÁI để xác thực người thật",
+    "turn_right": "Vui lòng quay nhẹ khuôn mặt sang PHẢI để xác thực người thật",
+    "blink": "Vui lòng NHÁY MẮT 1–2 lần để xác thực người thật",
+    "smile": "Vui lòng MỈM CƯỜI nhẹ để xác thực người thật",
+}
+
+CHALLENGE_MOTIONS = tuple(CHALLENGE_INSTRUCTIONS_VN.keys())
 
 
 def check_active_pose_motion(
@@ -220,3 +283,47 @@ def check_active_pose_motion(
     pitches = [float(getattr(p, "pitch", 0.0)) for p in pose_list]
     max_span = max(max(yaws) - min(yaws), max(pitches) - min(pitches))
     return max_span >= float(min_delta_deg), round(float(max_span), 4)
+
+
+def verify_challenge_motion(
+    poses: Iterable[object],
+    expected_motion: str,
+) -> Tuple[bool, float]:
+    """Verify that a live frame burst executed the exact server-issued random challenge action."""
+    pose_list = list(poses)
+    if len(pose_list) < 2:
+        return False, 0.0
+
+    yaws = [float(getattr(p, "yaw", 0.0)) for p in pose_list]
+    ears = [float(e) for p in pose_list if (e := getattr(p, "ear", None)) is not None]
+    smiles = [float(s) for p in pose_list if (s := getattr(p, "smile_ratio", None)) is not None]
+
+    if expected_motion == "turn_left":
+        # MediaPipe positive yaw = subject turned left
+        delta = max(yaws) - yaws[0]
+        peak = max(yaws)
+        passed = (delta >= 8.5 or peak >= 12.0) and min(yaws) >= -14.0
+        return passed, round(max(delta, peak), 4)
+
+    if expected_motion == "turn_right":
+        # MediaPipe negative yaw = subject turned right
+        delta = yaws[0] - min(yaws)
+        peak = -min(yaws)
+        passed = (delta >= 8.5 or peak >= 12.0) and max(yaws) <= 14.0
+        return passed, round(max(delta, peak), 4)
+
+    if expected_motion == "blink":
+        if len(ears) >= 2:
+            ear_span = max(ears) - min(ears)
+            passed = ear_span >= 0.055 or (min(ears) <= 0.19 and max(ears) >= 0.23)
+            return passed, round(ear_span, 4)
+        return False, 0.0
+
+    if expected_motion == "smile":
+        if len(smiles) >= 2:
+            smile_span = max(smiles) - min(smiles)
+            passed = smile_span >= 0.045 or max(smiles) >= 0.56
+            return passed, round(max(smile_span, max(smiles)), 4)
+        return False, 0.0
+
+    return False, 0.0

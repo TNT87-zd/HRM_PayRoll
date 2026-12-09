@@ -28,7 +28,7 @@ mimetypes.add_type("application/javascript", ".mjs")
 mimetypes.add_type("text/css", ".css")
 
 def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_detector=None,
-               clock: Clock | None = None):
+               face_parser=None, biometric_crypto=None, clock: Clock | None = None):
     settings = settings or Settings()
     clock = clock or system_clock
 
@@ -47,16 +47,21 @@ def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_de
                 auth.disable_demo_user(db)
         estimator = pose_estimator or PoseEstimator(settings.landmark_model)
         auto_load_liveness = (face_engine is None) if liveness_detector is None else False
+        auto_load_parsing = (face_engine is None) if face_parser is None else False
         face = FaceService(
             settings,
             factory,
             engine=face_engine,
             liveness_detector=liveness_detector,
             pose_estimator=estimator,
+            face_parser=face_parser,
+            biometric_crypto=biometric_crypto,
             auto_load_liveness=auto_load_liveness,
+            auto_load_parsing=auto_load_parsing,
             clock=clock,
         )
         application.state.face = face
+        application.state.biometric_crypto = face.crypto
         face.startup()
         face.import_legacy_gallery()
         enrollment = EnrollmentService(settings, factory, face, estimator)
@@ -126,9 +131,18 @@ def create_app(settings=None, face_engine=None, pose_estimator=None, liveness_de
                 "gallery_size": len(face.gallery), "gallery_version": face.gallery_version,
                 "preprocessing_policy": "baseline",
                 "liveness_enabled": face.liveness_enabled,
+                "liveness_degraded": face.liveness_degraded,
                 "liveness_models": face.liveness_models,
+                "face_parsing_ready": face.face_parser is not None,
                 "liveness_threshold": settings.liveness_threshold,
-                "threshold": settings.threshold, "min_margin": settings.min_margin}
+                "liveness_high_threshold": settings.liveness_high_threshold,
+                "liveness_low_threshold": settings.liveness_low_threshold,
+                "biometric_encryption": face.crypto.configured,
+                "execution_providers": face.execution_providers,
+                "threshold": settings.threshold,
+                "threshold_high": settings.threshold_high,
+                "threshold_low": settings.threshold_low,
+                "min_margin": settings.min_margin}
 
     @application.get("/api/face-assets/face_landmarker.task", include_in_schema=False)
     def landmark_asset():

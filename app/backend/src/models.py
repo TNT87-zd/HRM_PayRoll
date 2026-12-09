@@ -148,3 +148,28 @@ class LegacyHoliday(Base):
     holiday_name: Mapped[str] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text, server_default=text("CAST(CURRENT_TIMESTAMP AS TEXT)"))
     updated_at: Mapped[str] = mapped_column(Text, server_default=text("CAST(CURRENT_TIMESTAMP AS TEXT)"))
+
+
+class FaceLivenessChallenge(Base):
+    """Server-issued one-time active liveness challenge bound to a kiosk device."""
+    __tablename__ = "face_liveness_challenges"
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80), index=True)
+    expected_motion: Mapped[str] = mapped_column(String(24))
+    created_at: Mapped[float] = mapped_column(Float, default=time.time)
+    expires_at: Mapped[float] = mapped_column(Float)
+    consumed_at: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class FaceSecurityEvent(Base):
+    """Metadata-only security/spoof attempt log (zero face images stored for privacy)."""
+    __tablename__ = "face_security_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    timestamp: Mapped[float] = mapped_column(Float, default=time.time, index=True)
+    device_id: Mapped[str] = mapped_column(String(80), index=True)
+    branch_id: Mapped[str] = mapped_column(String(32), default="", index=True)
+    event_type: Mapped[str] = mapped_column(String(40), index=True)
+    reason_detail: Mapped[str] = mapped_column(String(120), default="")
+    liveness_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    similarity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    suspected_employee_id: Mapped[str | None] = mapped_column(String(32), nullable=True)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search } from 'lucide-react';
+import { RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { errorMessage, requestJSON } from '../shared/api';
 import {
   Button,
@@ -9,7 +9,9 @@ import {
   Loading,
   PageHeading,
 } from '../shared/ui';
+import { Card } from '@/components/stat-card';
 import { Pill } from '@/components/status-pill';
+import { formatBranchShort } from '@/lib/constants';
 import { formatDateTimeVN } from '@/lib/format';
 
 type AuditRow = {
@@ -18,6 +20,26 @@ type AuditRow = {
   actor: string;
   action: string;
   payload: unknown;
+};
+
+type SecurityEventItem = {
+  id: number;
+  timestamp: string;
+  device_id: string;
+  branch_id: string;
+  event_type: string;
+  reason_detail: string;
+  liveness_score: number | null;
+  similarity: number | null;
+  suspected_employee_id: string | null;
+  suspected_full_name: string | null;
+};
+
+type SecurityEventFeed = {
+  total: number;
+  by_branch: Record<string, number>;
+  by_type: Record<string, number>;
+  items: SecurityEventItem[];
 };
 
 const ACTION_LABELS: Record<string, string> = {
@@ -39,8 +61,15 @@ const ACTION_LABELS: Record<string, string> = {
   zalo_dispatch: 'Gửi hàng đợi Zalo',
 };
 
+const SECURITY_TYPE_LABELS: Record<string, string> = {
+  spoof_attempt: 'Phát hiện ảnh/màn hình giả mạo',
+  challenge_failed: 'Thất bại thử thách video replay',
+  challenge_invalid: 'Token thử thách hết hạn/dùng lại',
+};
+
 export function AuditPage() {
   const [rows, setRows] = useState<AuditRow[]>([]);
+  const [securityFeed, setSecurityFeed] = useState<SecurityEventFeed | null>(null);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -49,7 +78,14 @@ export function AuditPage() {
     setLoading(true);
     setError('');
     try {
-      setRows(await requestJSON<AuditRow[]>('/api/hrm/audit', { signal }));
+      const [auditRows, secEvents] = await Promise.all([
+        requestJSON<AuditRow[]>('/api/hrm/audit', { signal }),
+        requestJSON<SecurityEventFeed>('/api/analytics/security-events?limit=30', { signal }).catch(
+          () => null,
+        ),
+      ]);
+      setRows(auditRows);
+      setSecurityFeed(secEvents);
     } catch (e) {
       if (!signal?.aborted) setError(errorMessage(e));
     } finally {
@@ -78,7 +114,7 @@ export function AuditPage() {
     <div className="space-y-5">
       <PageHeading
         title="Nhật ký thao tác"
-        description="Bản ghi bất biến (Audit Trail) cho 200 thao tác nhạy cảm gần nhất trên nhân sự, công, ca làm và tiền lương."
+        description="Bản ghi bất biến (Audit Trail) cho thao tác nhân sự, công, lương và cảnh báo chống gian lận nhận diện khuôn mặt tại Kiosk (chỉ lưu metadata, không lưu ảnh mặt)."
         actions={
           <Button className="secondary" onClick={() => void load()} disabled={loading}>
             <RefreshCw className="size-4" aria-hidden="true" />
@@ -88,6 +124,61 @@ export function AuditPage() {
       />
 
       {error ? <ErrorNotice message={error} retry={() => void load()} /> : null}
+
+      {securityFeed && securityFeed.total > 0 ? (
+        <Card
+          title={`Cảnh báo chống giả mạo Kiosk (${securityFeed.total} sự kiện)`}
+          description="Ghi nhận tự động khi phát hiện ảnh in, màn hình điện thoại hoặc video quay sẵn không vượt qua Step-Up Challenge."
+        >
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-destructive/12 px-3 py-1 font-semibold text-destructive">
+              <ShieldAlert className="size-3.5" aria-hidden="true" />
+              Tổng cảnh báo: {securityFeed.total}
+            </span>
+            {Object.entries(securityFeed.by_branch).map(([bId, cnt]) => (
+              <Pill key={bId} tone="warning">
+                {formatBranchShort(bId)}: {cnt}
+              </Pill>
+            ))}
+          </div>
+          <DataTable
+            caption="Nhật ký cảnh báo gian lận sinh trắc học Kiosk"
+            headings={[
+              'Thời gian (VN)',
+              'Thiết bị / Chi nhánh',
+              'Loại cảnh báo',
+              'Tín hiệu chi tiết',
+              'Liveness',
+              'Hồ sơ nghi vấn',
+            ]}
+          >
+            {securityFeed.items.slice(0, 10).map((ev) => (
+              <tr key={ev.id} className="hover:bg-muted/35">
+                <td className="px-4 py-2.5 text-xs tabular-nums whitespace-nowrap">
+                  {formatDateTimeVN(ev.timestamp)}
+                </td>
+                <td className="px-4 py-2.5 font-mono text-xs">
+                  {ev.device_id} · {formatBranchShort(ev.branch_id)}
+                </td>
+                <td className="px-4 py-2.5">
+                  <Pill tone="danger">{SECURITY_TYPE_LABELS[ev.event_type] ?? ev.event_type}</Pill>
+                </td>
+                <td className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
+                  {ev.reason_detail || '—'}
+                </td>
+                <td className="px-4 py-2.5 text-xs tabular-nums">
+                  {ev.liveness_score !== null ? `${(ev.liveness_score * 100).toFixed(1)}%` : '—'}
+                </td>
+                <td className="px-4 py-2.5 text-xs">
+                  {ev.suspected_employee_id
+                    ? `${ev.suspected_full_name || ev.suspected_employee_id} (${ev.suspected_employee_id})`
+                    : '—'}
+                </td>
+              </tr>
+            ))}
+          </DataTable>
+        </Card>
+      ) : null}
 
       <search className="rounded-2xl border bg-card p-3.5">
         <div className="relative">
@@ -110,7 +201,10 @@ export function AuditPage() {
         <Loading>Đang tải nhật ký kiểm toán…</Loading>
       ) : filtered.length === 0 ? (
         <EmptyState title="Chưa có bản ghi nhật ký phù hợp">
-          <p>Mọi thao tác sửa lịch ca, chấm công thủ công, duyệt đơn và chốt lương đều được lưu tự động.</p>
+          <p>
+            Mọi thao tác sửa lịch ca, chấm công thủ công, duyệt đơn và chốt lương đều được lưu tự
+            động.
+          </p>
         </EmptyState>
       ) : (
         <DataTable

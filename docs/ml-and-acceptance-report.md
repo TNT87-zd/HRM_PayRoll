@@ -54,10 +54,11 @@ Tất cả mô hình được huấn luyện qua `app/backend/scripts/train_ml_m
 ## 3. Trạng thái Anti-Spoofing / Liveness trên Kiosk
 
 - Module [liveness.py](../app/backend/src/cv/liveness.py) triển khai:
-  1. **Passive ONNX:** ensemble `MiniFASNetV2.onnx` (crop scale `2.7`) và `MiniFASNetV1SE.onnx` (crop scale `4.0`) lấy trung bình xác suất lớp `Real`. Xác minh trên ảnh mẫu công khai cho điểm `0.9998` (người thật) vs `0.0933` và `0.0183` (ảnh giả mạo).
+  1. **Passive ONNX:** ensemble `MiniFASNetV2.onnx` (crop scale `2.7`) và `MiniFASNetV1SE.onnx` (crop scale `4.0`), lấy **min** (không phải trung bình) xác suất lớp `Real` của 2 model — một model báo giả mạo là đủ để từ chối. Xác minh trên ảnh mẫu công khai cho điểm `0.9998` (người thật) vs `0.0933` và `0.0183` (ảnh giả mạo).
   2. **Temporal Anti-Replay:** `check_temporal_liveness` chặn chuỗi frame giống hệt nhau / khung hình đóng băng trên cụm 3 frame Kiosk.
-  3. **Active Pose Motion (tùy chọn):** `check_active_pose_motion` dùng `PoseEstimator` (MediaPipe) kiểm tra vi chuyển động góc đầu khi bật `active_challenge` hoặc `HRM_ACTIVE_LIVENESS_REQUIRED=1`.
-- `/api/health` phản ánh động `liveness_enabled` (`True` khi model ONNX đã nạp thành công, `False` khi thiếu model hoặc tắt bằng cấu hình).
+  3. **Face-Region Anti-Replay:** `check_face_region_liveness` so sánh chuyển động trong vùng mặt với chuyển động toàn khung hình — chặn ảnh/điện thoại giữ cố định trước camera khi chỉ có nền phía sau di chuyển (temporal check thông thường không bắt được trường hợp này).
+  4. **Active Pose Motion (bắt buộc, không còn tùy chọn client):** `check_active_pose_motion` dùng `PoseEstimator` (MediaPipe) kiểm tra vi chuyển động góc đầu thật trên mọi lượt quét khi `HRM_ACTIVE_LIVENESS_REQUIRED=1` (mặc định bật) — ảnh phẳng/màn hình điện thoại không tái tạo được chuyển động 3D này. Thiếu model pose → từ chối toàn bộ lượt quét (`liveness_unavailable`) thay vì bỏ qua kiểm tra.
+- `/api/health` phản ánh động `liveness_enabled` (`True` khi model ONNX đã nạp thành công, `False` khi thiếu model hoặc tắt bằng cấu hình) và `liveness_degraded` (`True` khi bật cấu hình nhưng không nạp được model — kiosk sẽ từ chối mọi lượt quét thay vì chạy không an toàn).
 - **Giới hạn hiện tại:** Ngưỡng mặc định `0.70` chưa được hiệu chuẩn (APCER/BPCER) trên tập video quay trực tiếp qua webcam thực tế tại từng chi nhánh dưới các điều kiện ánh sáng khác nhau; chưa phù hợp để tuyên bố chống giả mạo tuyệt đối ở cấp độ production ngân hàng/tài chính nếu chưa kiểm thử thực địa.
 
 ---

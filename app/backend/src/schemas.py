@@ -55,6 +55,13 @@ class SessionCreate(BaseModel):
     consent_version: str
 
 
+class ChallengePrompt(BaseModel):
+    token: str
+    expected_motion: str
+    instruction_vn: str = ""
+    expires_at: float
+
+
 class RecognizeResponse(BaseModel):
     matched: bool
     employee_id: str | None = None
@@ -62,6 +69,14 @@ class RecognizeResponse(BaseModel):
     similarity: float = 0.0
     reason: str = ""
     bbox: list[float] | None = None
+    secondary_bboxes: list[list[float]] = Field(default_factory=list)
+    occlusions: list[str] = Field(default_factory=list)
+    occlusion_message: str | None = None
+    eyewear: str | None = None
+    lighting_condition: str = "normal"
+    lighting_adjusted: bool = False
+    threshold_zone: str | None = None
+    challenge: ChallengePrompt | None = None
     liveness_score: float | None = None
     distance_m: float | None = None
     timestamp: str | None = None

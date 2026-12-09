@@ -34,16 +34,19 @@ def historical_estimates(con, month, employees):
             for row in snapshot['rows']:
                 if row['contract_type'] == 'FT' and row.get('base_pay') is not None:
                     history.setdefault(row['employee_id'], []).append((previous, row['base_pay']))
-    estimates = {}
+    estimates = []
     for employee in employees:
         if employee['contract_type'] != 'FT':
             continue
         samples = history.get(employee['employee_id'], [])
+        estimate = {
+            'employee_id': employee['employee_id'],
+            'full_name': employee['full_name'],
+            'contract_type': employee['contract_type'],
+        }
         if samples:
-            estimates[employee['employee_id']] = {
-                'amount': min(amount for _, amount in samples),
-                'months': [previous for previous, _ in samples],
-            }
+            estimate['estimated_gross'] = min(amount for _, amount in samples)
+        estimates.append(estimate)
     return estimates
 
 

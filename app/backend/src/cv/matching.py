@@ -1,8 +1,8 @@
-"""Embedding normalization and identity matching."""
+"""Embedding normalization, robust Centroid+Top2 scoring, and Dual-Threshold matching."""
 
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -23,11 +23,14 @@ def cosine_similarity(vec_a: np.ndarray, vec_b: np.ndarray) -> float:
     return float(np.dot(a, b))
 
 
-
 def validate_embeddings(value: np.ndarray, *, batch: bool = False) -> np.ndarray:
     """Validate the 512-D embedding contract before scoring or enrollment."""
     arr = np.asarray(value, dtype=np.float32)
-    valid_shape = (arr.ndim == 2 and arr.shape[0] > 0 and arr.shape[1] == 512) if batch else arr.shape == (512,)
+    valid_shape = (
+        (arr.ndim == 2 and arr.shape[0] > 0 and arr.shape[1] == 512)
+        if batch
+        else arr.shape == (512,)
+    )
     if not valid_shape:
         raise ValueError(f"Embedding shape không hợp lệ: {arr.shape}")
     if not np.isfinite(arr).all():
@@ -37,21 +40,53 @@ def validate_embeddings(value: np.ndarray, *, batch: bool = False) -> np.ndarray
         raise ValueError("Embedding không được là vector zero")
     return arr
 
+
+def score_template(query_norm: np.ndarray, ref_arr: np.ndarray) -> float:
+    """Compute robust template similarity against `[centroid, sample_1, ..., sample_K]`.
+
+    For full enrolled templates (`M >= 4` rows, where row 0 is the L2-normalized centroid
+    and rows `1..K` are multi-pose samples), blends centroid similarity (45%) with
+    weighted top-2 pose similarities (55%: 0.65*top1 + 0.35*top2). This prevents a single
+    noisy outlier sample from inflating impostor scores while maintaining high pose
+    invariance. For small raw vector sets (`M <= 3`), falls back to `max`.
+    """
+    if ref_arr.ndim == 1:
+        ref_norm = l2_normalize(ref_arr)
+        return float(np.dot(query_norm, ref_norm))
+    if ref_arr.ndim != 2:
+        raise ValueError(f"Embedding shape không hợp lệ: {ref_arr.shape}")
+    ref_norm = l2_normalize(ref_arr, axis=1)
+    sims = ref_norm @ query_norm
+    if ref_norm.shape[0] >= 4:
+        centroid_sim = float(sims[0])
+        sample_sims = np.sort(sims[1:])[::-1]
+        top1 = float(sample_sims[0])
+        top2 = float(sample_sims[1]) if sample_sims.size > 1 else top1
+        blended = 0.45 * centroid_sim + 0.55 * (0.65 * top1 + 0.35 * top2)
+        return float(blended)
+    return float(np.max(sims))
+
+
 def match(
     query_embedding: np.ndarray,
     gallery: Dict[str, np.ndarray],
     threshold: float = 0.55,
     min_margin: float = 0.08,
+    *,
+    threshold_high: Optional[float] = None,
+    threshold_low: Optional[float] = None,
+    min_margin_low: Optional[float] = None,
 ) -> MatchResult:
-    """
-    So khớp vector khuôn mặt `query_embedding` (512,) với danh sách nhân viên `gallery`.
+    """Match a 512-D query embedding against the gallery with optional Dual-Threshold zones.
 
-    - `gallery`: Dict ánh xạ `employee_id -> np.ndarray` có shape `(512,)` (1 vector centroid)
-      hoặc `(K, 512)` (nhiều mẫu góc mặt của nhân viên đó).
-    - Quy tắc chấp nhận (Mục 4.1 - PLAN.MD):
-      1. Điểm khớp cao nhất `best_score >= threshold`.
-      2. Nếu trong gallery có từ 2 nhân viên trở lên, khoảng cách giữa người khớp nhất
-         và người khớp nhì phải thỏa `best_score - second_best_score >= min_margin`.
+    When `threshold_high` and `threshold_low` are provided:
+      - `zone="high"`: `best_score >= threshold_high` and `margin >= min_margin` -> confident Fast-Path match.
+      - `zone="gray"`: `best_score >= threshold_low` and `margin >= min_margin_low` -> candidate returned
+        with `matched=False, reason="gray_zone"` so the caller can promote to multi-frame unanimous
+        voting + branch/shift context verification.
+      - `zone="rejected"`: below `threshold_low` (`below_threshold`) or margin too tight (`ambiguous_margin`).
+    When `threshold_high`/`threshold_low` are omitted, operates in classic single-threshold mode
+    (`zone="high"` when matched, `"rejected"` otherwise) for full backward compatibility.
     """
     if not np.isfinite(threshold) or not -1 <= threshold <= 1:
         raise ValueError("threshold phải thuộc [-1, 1]")
@@ -69,6 +104,7 @@ def match(
             threshold=threshold,
             min_margin=min_margin,
             reason="empty_gallery",
+            zone="rejected",
         )
 
     q = l2_normalize(query)
@@ -77,17 +113,7 @@ def match(
     for emp_id, ref in gallery.items():
         ref_arr = np.asarray(ref, dtype=np.float32)
         validate_embeddings(ref_arr, batch=ref_arr.ndim == 2)
-        if ref_arr.ndim == 1:
-            ref_norm = l2_normalize(ref_arr)
-            score = float(np.dot(q, ref_norm))
-        elif ref_arr.ndim == 2:
-            ref_norm = l2_normalize(ref_arr, axis=1)
-            score = float(np.max(ref_norm @ q))
-        else:
-            raise ValueError(
-                f"Embedding của nhân viên '{emp_id}' có shape không hợp lệ: {ref_arr.shape}"
-            )
-        scores.append((emp_id, score))
+        scores.append((emp_id, score_template(q, ref_arr)))
 
     scores.sort(key=lambda item: item[1], reverse=True)
     best_emp, best_score = scores[0]
@@ -98,40 +124,87 @@ def match(
         second_emp, second_score = None, -1.0
         margin = float("inf")
 
-    if best_score < threshold:
+    dual_mode = threshold_high is not None and threshold_low is not None
+    t_high = float(threshold_high) if dual_mode else float(threshold)
+    t_low = float(threshold_low) if dual_mode else float(threshold)
+    m_low = float(min_margin_low if min_margin_low is not None else min_margin * 0.65)
+
+    if best_score >= t_high:
+        if len(scores) > 1 and margin < min_margin:
+            if dual_mode and margin >= m_low:
+                return MatchResult(
+                    matched=False,
+                    employee_id=best_emp,
+                    similarity=best_score,
+                    second_best_employee_id=second_emp,
+                    second_best_similarity=second_score,
+                    margin=margin,
+                    threshold=t_high,
+                    min_margin=min_margin,
+                    reason="gray_zone",
+                    zone="gray",
+                )
+            return MatchResult(
+                matched=False,
+                employee_id=None,
+                similarity=best_score,
+                second_best_employee_id=second_emp,
+                second_best_similarity=second_score,
+                margin=margin,
+                threshold=t_high,
+                min_margin=min_margin,
+                reason="ambiguous_margin",
+                zone="rejected",
+            )
         return MatchResult(
-            matched=False,
-            employee_id=None,
+            matched=True,
+            employee_id=best_emp,
             similarity=best_score,
             second_best_employee_id=second_emp,
             second_best_similarity=second_score,
             margin=margin,
-            threshold=threshold,
+            threshold=t_high,
             min_margin=min_margin,
-            reason="below_threshold",
+            reason="accepted",
+            zone="high",
         )
 
-    if len(scores) > 1 and margin < min_margin:
+    if dual_mode and best_score >= t_low:
+        if len(scores) > 1 and margin < m_low:
+            return MatchResult(
+                matched=False,
+                employee_id=None,
+                similarity=best_score,
+                second_best_employee_id=second_emp,
+                second_best_similarity=second_score,
+                margin=margin,
+                threshold=t_low,
+                min_margin=m_low,
+                reason="ambiguous_margin",
+                zone="rejected",
+            )
         return MatchResult(
             matched=False,
-            employee_id=None,
+            employee_id=best_emp,
             similarity=best_score,
             second_best_employee_id=second_emp,
             second_best_similarity=second_score,
             margin=margin,
-            threshold=threshold,
+            threshold=t_high,
             min_margin=min_margin,
-            reason="ambiguous_margin",
+            reason="gray_zone",
+            zone="gray",
         )
 
     return MatchResult(
-        matched=True,
-        employee_id=best_emp,
+        matched=False,
+        employee_id=None,
         similarity=best_score,
         second_best_employee_id=second_emp,
         second_best_similarity=second_score,
         margin=margin,
-        threshold=threshold,
+        threshold=t_low if dual_mode else threshold,
         min_margin=min_margin,
-        reason="accepted",
+        reason="below_threshold",
+        zone="rejected",
     )

@@ -44,6 +44,19 @@ def insert_if_missing(db, model, **values):
     db.execute(insert(model).values(**values).on_conflict_do_nothing())
 
 
+def bump_counter(db, counter_model, name: str) -> int:
+    """Atomically initialize-if-missing and increment a named integer counter inside the active transaction."""
+    from sqlalchemy import update
+    insert_if_missing(db, counter_model, name=name, value=0)
+    val = db.scalar(
+        update(counter_model)
+        .where(counter_model.name == name)
+        .values(value=counter_model.value + 1)
+        .returning(counter_model.value)
+    )
+    return int(val or 0)
+
+
 def get_db(request: Request):
     with request.app.state.session_factory() as db:
         yield db

@@ -60,7 +60,10 @@ def env(tmp_path, clock):
     (data/'clean/devices.csv').write_text('device_id,branch_id\nCN01-TB01,CN01\n', encoding="utf-8")
     (data/'raw/shifts.csv').write_text('shift_id,shift_name,contract_type,start_time,end_time\nFT_AM,Ca sáng,FT,07:00,15:00\nPT_AM,Ca bán thời gian,PT,07:00,11:00\n', encoding="utf-8")
     (data/'clean/employees.csv').write_text('employee_id,full_name,branch_id,role,contract_type,primary_shift,hire_date,base_salary,hourly_rate\nNV0001,Nhân viên gốc,CN01,phuc_vu,FT,FT_AM,2026-01-01,8000000,\n', encoding="utf-8")
-    settings = Settings(data_dir=data, storage_dir=tmp_path/'private')
+    key_file = tmp_path / 'biometric.key'
+    key_file.write_bytes(b'\x11' * 32)
+    # Recognition fails closed without an anti-spoofing model; liveness itself is covered by test_liveness.py.
+    settings = Settings(data_dir=data, storage_dir=tmp_path/'private', liveness_enabled=False, biometric_key_file=key_file)
     engine, pose = FakeEngine(), FakePose()
     app = create_app(settings, engine, pose, clock=clock)
     @app.middleware('http')
@@ -215,6 +218,7 @@ def test_backend_rejects_wrong_pose_and_duplicate(env):
 
 
 def test_complete_persists_all_vectors_and_private_images(env):
+    from services.biometric_crypto import is_encrypted_envelope
     app,client,engine,_ = env
     employee = profile(client).json()['employee_id']
     session = completed(env,employee)
@@ -224,17 +228,19 @@ def test_complete_persists_all_vectors_and_private_images(env):
         record = db.get(Employee,employee)
         template = db.get(FaceTemplate,record.active_template_id)
         assert template.vector_count == 11
-        assert len(template.vectors) == 11*512*4
-        assert np.allclose(np.linalg.norm(np.frombuffer(template.vectors,np.float32).reshape(11,512),axis=1),1)
+        assert is_encrypted_envelope(template.vectors)
+        decrypted = app.state.biometric_crypto.decrypt_vectors(template.vectors, vector_count=11)
+        assert np.allclose(np.linalg.norm(decrypted,axis=1),1)
         samples = db.scalars(select(FaceSample).where(FaceSample.session_id==session['session_id'])).all()
         assert len(samples) == 10
-        assert all(app.state.enrollment.path(s.path).is_file() for s in samples)
+        assert all(is_encrypted_envelope(s.embedding) for s in samples)
+        assert all(not app.state.enrollment.path(s.path).exists() for s in samples)
         sample_id = samples[0].id
     reloaded = FaceService(app.state.settings,app.state.session_factory,engine)
     reloaded.startup()
     assert reloaded.gallery[employee].shape == (11,512)
     image_url = f'{url}/samples/{sample_id}/image'
-    assert client.get(image_url).status_code == 200
+    assert client.get(image_url).status_code == 404
     assert client.delete(url).status_code == 409
     client.cookies.clear()
     assert client.get(image_url).status_code == 401
@@ -406,7 +412,7 @@ def test_crash_recovery_and_retention_keep_active_files(env):
         record=db.get(Employee,employee);template=db.get(FaceTemplate,record.active_template_id)
         template.retired_at=1;db.commit();service.cleanup(db)
         assert db.get(FaceTemplate,record.active_template_id) is not None
-    assert final.exists()
+    assert not final.exists() and not staging.exists()
 
 
 def test_inactive_cannot_enroll_and_wrong_setup_host_denied(env):
@@ -442,7 +448,7 @@ def test_successful_replacement_retires_only_old_template(env):
         active=db.get(Employee,employee).active_template_id
         assert db.get(FaceTemplate,active).session_id==second['session_id']
     assert not app.state.enrollment.path(f'face/enrollments/{employee}/{first["session_id"]}').exists()
-    assert app.state.enrollment.path(f'face/enrollments/{employee}/{second["session_id"]}').exists()
+    assert not app.state.enrollment.path(f'face/enrollments/{employee}/{second["session_id"]}').exists()
 
 
 def test_calibration_metrics_count_wrong_identities_separately():

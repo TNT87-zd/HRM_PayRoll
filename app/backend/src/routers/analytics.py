@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from config import Settings
 from ml.service import MLAnalyticsService
-from models import AttendanceRecord, Employee
+from models import AttendanceRecord, Employee, FaceSecurityEvent
 from hrm.data_snapshot import daily_rows
 from hrm import store as workflow_store
 from hrm import admin_overview, core, payroll_reports
@@ -542,3 +542,45 @@ def ml_staffing_predict(payload: StaffingPredictInput):
         return _get_ml_service().forecast_staffing([payload.model_dump()])[0]
     except FileNotFoundError as exc:
         raise HTTPException(503, str(exc)) from exc
+
+
+@router.get("/security-events")
+def security_events(branch_id: str | None = None, limit: int = 50):
+    """Return metadata-only spoof & liveness security alerts for HR Dashboard & Anomaly monitoring."""
+    factory = repository_factory.get()
+    if factory is None:
+        return {"total": 0, "by_branch": {}, "by_type": {}, "items": []}
+    safe_limit = max(1, min(int(limit), 200))
+    names = _names()
+    with factory() as db:
+        query = select(FaceSecurityEvent)
+        if branch_id:
+            query = query.where(FaceSecurityEvent.branch_id == branch_id)
+        rows = db.scalars(query.order_by(FaceSecurityEvent.timestamp.desc(), FaceSecurityEvent.id.desc())).all()
+        by_branch: Dict[str, int] = {}
+        by_type: Dict[str, int] = {}
+        for r in rows:
+            if r.branch_id:
+                by_branch[r.branch_id] = by_branch.get(r.branch_id, 0) + 1
+            by_type[r.event_type] = by_type.get(r.event_type, 0) + 1
+        items = [
+            {
+                "id": r.id,
+                "timestamp": datetime.fromtimestamp(r.timestamp, tz=core.VN).isoformat(),
+                "device_id": r.device_id,
+                "branch_id": r.branch_id,
+                "event_type": r.event_type,
+                "reason_detail": r.reason_detail,
+                "liveness_score": r.liveness_score,
+                "similarity": r.similarity,
+                "suspected_employee_id": r.suspected_employee_id,
+                "suspected_full_name": names.get(r.suspected_employee_id or "", None),
+            }
+            for r in rows[:safe_limit]
+        ]
+    return {
+        "total": len(rows),
+        "by_branch": by_branch,
+        "by_type": by_type,
+        "items": items,
+    }

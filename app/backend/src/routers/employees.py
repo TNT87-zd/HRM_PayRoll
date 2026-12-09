@@ -5,9 +5,10 @@ from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
 from starlette.concurrency import run_in_threadpool
-from config import CONSENT_VERSION, POSES
-from database import get_db
-from models import Employee, FaceSample
+from config import CONSENT_VERSION, FAST_ENROLL_POSES, FAST_POSE_TARGETS, POSES
+from database import bump_counter, get_db
+from models import Counter, Employee, FaceSample
+from services.face_service import GALLERY_COUNTER_NAME
 from repository import create_employee, employee_item, employee_or_404, reference_data, validate_reference
 from routers.auth import require_hr
 from schemas import EmployeeCreate, EmployeePatch, SessionCreate
@@ -17,11 +18,14 @@ router = APIRouter()
 
 @router.get("/options")
 def options(request: Request, user=Depends(require_hr)):
-    return {**reference_data(request.app.state.settings), "poses": list(POSES), "samples_per_pose": 2,
+    settings = request.app.state.settings
+    return {**reference_data(settings), "poses": list(POSES), "samples_per_pose": 2,
+            "fast_poses": list(FAST_ENROLL_POSES), "pose_targets": dict(FAST_POSE_TARGETS),
+            "min_samples": settings.min_enroll_samples,
             "consent_version": CONSENT_VERSION,
             "consent_text": "Tôi đồng ý thu nhận và lưu ảnh, vector khuôn mặt để đăng ký nhận diện và chấm công tại đơn vị. Tôi đã được thông báo về mục đích sử dụng và có thể liên hệ HR để yêu cầu xử lý dữ liệu của mình.",
-            "preprocessing_policy": "baseline", "model_version": request.app.state.settings.model_version,
-            "session_ttl": request.app.state.settings.session_ttl}
+            "preprocessing_policy": "baseline", "model_version": settings.model_version,
+            "session_ttl": settings.session_ttl}
 
 
 @router.post("", status_code=201)
@@ -29,7 +33,9 @@ def create(payload: EmployeeCreate, request: Request,
            idempotency_key: str = Header(min_length=8, max_length=80),
            user=Depends(require_hr), db=Depends(get_db)):
     employee = create_employee(db, payload, request.app.state.settings, user.id, idempotency_key)
-    request.app.state.face.load_gallery(db)
+    bump_counter(db, Counter, GALLERY_COUNTER_NAME)
+    db.commit()
+    request.app.state.face.ensure_gallery_fresh(db)
     return employee_item(db, employee, request.app.state.face)
 
 
@@ -86,8 +92,9 @@ def patch(emp_id: str, payload: EmployeePatch, request: Request, user=Depends(re
             raise HTTPException(422, "Trạng thái làm việc không được để trống")
         employee.employment_status = changes["employment_status"]
     employee.updated_at = time.time()
+    bump_counter(db, Counter, GALLERY_COUNTER_NAME)
     db.commit()
-    request.app.state.face.load_gallery(db)
+    request.app.state.face.ensure_gallery_fresh(db)
     return employee_item(db, employee, request.app.state.face)
 
 
@@ -175,9 +182,9 @@ async def verify_preview(emp_id: str, request: Request, files: list[UploadFile] 
                          user=Depends(require_hr), db=Depends(get_db)):
     from routers.kiosk import recognize_group
     employee = employee_or_404(db, emp_id)
-    request.app.state.face.load_gallery(db)
+    request.app.state.face.ensure_gallery_fresh(db)
     images = await receive_recognition_images(files, request.app.state.settings)
-    result = await run_in_threadpool(recognize_group, request.app.state.face, images)
+    result = await run_in_threadpool(recognize_group, request.app.state.face, images, fast_track=True)
     result["expected_employee_id"] = employee.employee_id
     result["verified_expected"] = result.get("matched", False) and result.get("employee_id") == employee.employee_id
     return result

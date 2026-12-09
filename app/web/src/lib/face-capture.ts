@@ -1,6 +1,17 @@
 export const POSES = ['front', 'left', 'right', 'up', 'down'] as const;
 export type PoseKey = (typeof POSES)[number];
 
+export const FAST_ENROLL_POSES = ['front', 'left', 'right'] as const;
+export type FastPoseKey = (typeof FAST_ENROLL_POSES)[number];
+
+// 5 samples total across 3 natural horizontal directions (~4-6s non-blocking sweep)
+export const FAST_POSE_TARGETS: Record<FastPoseKey, number> = {
+  front: 2,
+  left: 2,
+  right: 1,
+};
+export const FAST_TOTAL_SAMPLES = 5;
+
 export const POSE_LABELS: Record<PoseKey, string> = {
   front: 'Nhìn thẳng',
   left: 'Quay sang trái',
@@ -22,6 +33,14 @@ export type CandidateFrame = {
   sample_id?: string;
 };
 
+export type SceneLightingReport = {
+  innerLuma: number;
+  outerLuma: number;
+  glareRatio: number;
+  needsFillLight: boolean;
+  condition: 'normal' | 'low_light' | 'backlit' | 'harsh_glare';
+};
+
 export function scaledDimensions(width: number, height: number, maxDimension = 640) {
   const scale = Math.min(1, maxDimension / Math.max(width, height));
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
@@ -36,9 +55,9 @@ export function relativePose(pose: PoseAngles, baseline: PoseAngles | null): Pos
 }
 
 export function classifyPose(pose: PoseAngles): PoseKey | null {
-  if (Math.abs(pose.roll) > 12) return null;
-  if (Math.abs(pose.yaw) <= 10 && Math.abs(pose.pitch) <= 10) return 'front';
-  if (Math.abs(pose.pitch) <= 12 && Math.abs(pose.yaw) >= 15 && Math.abs(pose.yaw) <= 32) {
+  if (Math.abs(pose.roll) > 14) return null;
+  if (Math.abs(pose.yaw) <= 11 && Math.abs(pose.pitch) <= 12) return 'front';
+  if (Math.abs(pose.pitch) <= 15 && Math.abs(pose.yaw) >= 13 && Math.abs(pose.yaw) <= 35) {
     return pose.yaw > 0 ? 'left' : 'right';
   }
   if (Math.abs(pose.yaw) <= 12 && Math.abs(pose.pitch) >= 10 && Math.abs(pose.pitch) <= 22) {
@@ -80,15 +99,105 @@ export function bestPair(
   return null;
 }
 
+export function bestSingle(candidates: CandidateFrame[]): CandidateFrame | null {
+  if (!candidates.length) return null;
+  return [...candidates].sort((a, b) => b.score - a.score)[0] ?? null;
+}
+
+export function measureSceneLighting(
+  canvas: HTMLCanvasElement,
+  bbox: [number, number, number, number],
+): SceneLightingReport {
+  const [bx, by, bw, bh] = bbox;
+  const padX = bw * 0.32;
+  const padY = bh * 0.32;
+  const ox = Math.max(0, bx - padX);
+  const oy = Math.max(0, by - padY);
+  const ow = Math.min(canvas.width - ox, bw + 2 * padX);
+  const oh = Math.min(canvas.height - oy, bh + 2 * padY);
+
+  const probe = document.createElement('canvas');
+  probe.width = 96;
+  probe.height = 96;
+  const ctx = probe.getContext('2d', { willReadFrequently: true });
+  if (!ctx || ow < 8 || oh < 8) {
+    return { innerLuma: 120, outerLuma: 120, glareRatio: 0, needsFillLight: false, condition: 'normal' };
+  }
+  ctx.drawImage(canvas, ox, oy, ow, oh, 0, 0, 96, 96);
+  const data = ctx.getImageData(0, 0, 96, 96).data;
+
+  let innerSum = 0;
+  let innerCount = 0;
+  let glareCount = 0;
+  let outerSum = 0;
+  let outerCount = 0;
+
+  for (let r = 0; r < 96; r++) {
+    const ny = (r - 48) / 26;
+    for (let c = 0; c < 96; c++) {
+      const nx = (c - 48) / 22;
+      const idx = (r * 96 + c) * 4;
+      const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      const radSq = nx * nx + ny * ny;
+      if (radSq <= 1.0) {
+        innerSum += luma;
+        innerCount++;
+        if (luma >= 245) glareCount++;
+      } else if (radSq >= 1.35) {
+        outerSum += luma;
+        outerCount++;
+      }
+    }
+  }
+
+  const innerLuma = innerCount > 0 ? innerSum / innerCount : 120;
+  const outerLuma = outerCount > 0 ? outerSum / outerCount : innerLuma;
+  const glareRatio = innerCount > 0 ? glareCount / innerCount : 0;
+  const backlit = outerLuma - innerLuma >= 60 && innerLuma < 112;
+  const lowLight = innerLuma < 68;
+  const harshGlare = glareRatio >= 0.09 || innerLuma > 205;
+
+  const condition = backlit
+    ? 'backlit'
+    : lowLight
+      ? 'low_light'
+      : harshGlare
+        ? 'harsh_glare'
+        : 'normal';
+
+  return {
+    innerLuma,
+    outerLuma,
+    glareRatio,
+    needsFillLight: backlit || lowLight,
+    condition,
+  };
+}
+
 export function faceQuality(
   canvas: HTMLCanvasElement,
   bbox: [number, number, number, number],
-): { valid: false; reason: string } | { valid: true; fingerprint: number[]; score: number } {
+):
+  | { valid: false; reason: string; needsFillLight?: boolean }
+  | { valid: true; fingerprint: number[]; score: number; lighting: SceneLightingReport } {
   const [x, y, width, height] = bbox;
-  if (Math.min(width, height) < 100) return { valid: false, reason: 'Đến gần camera hơn' };
+  if (Math.min(width, height) < 92) return { valid: false, reason: 'Đến gần camera hơn' };
   if (x < 2 || y < 2 || x + width > canvas.width - 2 || y + height > canvas.height - 2) {
     return { valid: false, reason: 'Đưa trọn khuôn mặt vào khung' };
   }
+
+  const lighting = measureSceneLighting(canvas, bbox);
+  if (lighting.innerLuma < 18) {
+    return {
+      valid: false,
+      reason: 'Khuôn mặt quá tối — hãy đứng gần màn hình để đèn bù sáng hỗ trợ',
+      needsFillLight: true,
+    };
+  }
+  if (lighting.innerLuma > 242 || lighting.glareRatio > 0.62) {
+    return { valid: false, reason: 'Tránh nguồn đèn chiếu chói trực tiếp vào khuôn mặt' };
+  }
+
   const sample = document.createElement('canvas');
   sample.width = 128;
   sample.height = 128;
@@ -98,21 +207,12 @@ export function faceQuality(
   const pixels = context.getImageData(0, 0, 128, 128).data;
   const gray = new Float32Array(128 * 128);
   let brightness = 0;
-  let dark = 0;
-  let bright = 0;
   for (let i = 0; i < gray.length; i++) {
     gray[i] = 0.299 * pixels[i * 4] + 0.587 * pixels[i * 4 + 1] + 0.114 * pixels[i * 4 + 2];
     brightness += gray[i];
-    if (gray[i] < 15) dark++;
-    if (gray[i] > 245) bright++;
   }
   brightness /= gray.length;
-  if (brightness < 40 || dark / gray.length > 0.45) {
-    return { valid: false, reason: 'Cần thêm ánh sáng phía trước mặt' };
-  }
-  if (brightness > 225 || bright / gray.length > 0.45) {
-    return { valid: false, reason: 'Tránh ánh sáng quá mạnh' };
-  }
+
   let sum = 0;
   let squares = 0;
   let count = 0;
@@ -126,7 +226,14 @@ export function faceQuality(
     }
   }
   const blur = squares / count - (sum / count) ** 2;
-  if (blur < 20) return { valid: false, reason: 'Giữ yên để ảnh rõ nét' };
+  const minBlur = lighting.needsFillLight ? 13 : 19;
+  if (blur < minBlur) {
+    return {
+      valid: false,
+      reason: 'Giữ yên để ảnh rõ nét',
+      needsFillLight: lighting.needsFillLight,
+    };
+  }
 
   const fpCanvas = document.createElement('canvas');
   fpCanvas.width = 32;
@@ -141,6 +248,7 @@ export function faceQuality(
   return {
     valid: true,
     fingerprint,
-    score: 0.6 * Math.min(blur / 150, 1) + 0.4 * (1 - Math.abs(brightness - 128) / 128),
+    lighting,
+    score: 0.65 * Math.min(blur / 150, 1) + 0.35 * (1 - Math.abs(brightness - 126) / 128),
   };
 }

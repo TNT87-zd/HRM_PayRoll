@@ -28,6 +28,13 @@ LIVENESS_MODELS = {
     },
 }
 
+PARSING_MODELS = {
+    "face_parsing_bisenet.onnx": {
+        "url": "https://huggingface.co/yakhyo/uniface-weights/resolve/main/parsing_resnet18.onnx",
+        "sha256": "e2be78c67f667d59d2ab4a21071b00954824c4c3b329dd92593afd319dd70a16",
+    },
+}
+
 
 def download(url):
     try:
@@ -44,10 +51,10 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def ensure_liveness_models(liveness_dir: Path, assets: dict) -> None:
-    liveness_dir.mkdir(parents=True, exist_ok=True)
-    for filename, meta in LIVENESS_MODELS.items():
-        path = liveness_dir / filename
+def ensure_verified_models(target_dir: Path, registry: dict, assets: dict) -> None:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for filename, meta in registry.items():
+        path = target_dir / filename
         if path.is_file() and sha256_bytes(path.read_bytes()) == meta["sha256"]:
             assets[filename] = meta["sha256"]
             continue
@@ -59,10 +66,15 @@ def ensure_liveness_models(liveness_dir: Path, assets: dict) -> None:
         assets[filename] = digest
 
 
+def ensure_liveness_models(liveness_dir: Path, assets: dict) -> None:
+    ensure_verified_models(liveness_dir, LIVENESS_MODELS, assets)
+
+
 def main():
     target = ROOT / "app/frontend/vendor/mediapipe"
     model = ROOT / "models/mediapipe/face_landmarker.task"
     liveness_dir = ROOT / "models/liveness"
+    parsing_dir = ROOT / "models/parsing"
     target.mkdir(parents=True, exist_ok=True)
     model.parent.mkdir(parents=True, exist_ok=True)
     assets = {}
@@ -82,6 +94,7 @@ def main():
     model.write_bytes(download(MODEL_URL))
     assets["face_landmarker.task"] = sha256_bytes(model.read_bytes())
     ensure_liveness_models(liveness_dir, assets)
+    ensure_verified_models(parsing_dir, PARSING_MODELS, assets)
     (target / "manifest.json").write_text(json.dumps({"version": VISION_VERSION, "sha256": assets}, indent=2) + "\n")
     print(f"Installed MediaPipe Web {VISION_VERSION} + MiniFASNet liveness: {len(assets)} assets; face_landmarker {model.stat().st_size:,} bytes")
 
